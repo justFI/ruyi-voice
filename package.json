@@ -96,6 +96,7 @@
         "assets/icon.png"
       ]
     },
+    "copyright": "Copyright 2026 Saad Kamal and Opensky contributors",
     "artifactName": "Ruyi-${version}-${os}-${arch}.${ext}",
     "extraResources": [
       "LICENSE",
