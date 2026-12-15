@@ -51,6 +51,26 @@ jobs:
             mkdir -p "$dest"
             tar -xzf "$tmp/koromix-koffi-darwin-$arch-3.5.0.tgz" --strip-components=1 -C "$dest"
           done
+      - name: Stage native NSIS compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archive = Join-Path $env:RUNNER_TEMP "nsis-bundle-3.12.tar.gz"
+          Invoke-WebRequest "https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis%401.2.1/nsis-bundle-3.12.tar.gz" -OutFile $archive
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLower()
+          if ($hash -ne "56997fdefe25e7928a1a68b4583d08b240b66cf660234053b20131a74cc082f4") { throw "Unexpected NSIS bundle checksum: $hash" }
+          $extract = Join-Path $env:RUNNER_TEMP "nsis-extract"
+          New-Item -ItemType Directory -Force $extract | Out-Null
+          tar -xzf $archive -C $extract
+          $bundle = Join-Path $extract "nsis-bundle"
+          if (-not (Test-Path (Join-Path $bundle "windows\Bin\makensis.exe"))) { throw "Unexpected NSIS bundle layout" }
+          $stage = Join-Path $env:RUNNER_TEMP "nsis-native"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item (Join-Path $bundle "windows\*") $stage -Recurse -Force
+          Copy-Item (Join-Path $bundle "elevate.exe") $stage -Force
+          "ELECTRON_BUILDER_NSIS_DIR=$stage" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ELECTRON_BUILDER_NSIS_RESOURCES_DIR=$stage" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Build installers
         shell: bash
         run: ${{ matrix.command }}
