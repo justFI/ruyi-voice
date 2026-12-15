@@ -42,7 +42,15 @@ jobs:
       - run: npm ci
       - name: Install both macOS native FFI builds
         if: runner.os == 'macOS'
-        run: npm install --no-save --package-lock=false @koromix/koffi-darwin-x64@3.5.0 @koromix/koffi-darwin-arm64@3.5.0
+        shell: bash
+        run: |
+          tmp=$(mktemp -d)
+          (cd "$tmp" && npm pack @koromix/koffi-darwin-x64@3.5.0 @koromix/koffi-darwin-arm64@3.5.0 > /dev/null)
+          for arch in x64 arm64; do
+            dest="node_modules/@koromix/koffi-darwin-$arch"
+            mkdir -p "$dest"
+            tar -xzf "$tmp/koromix-koffi-darwin-$arch-3.5.0.tgz" --strip-components=1 -C "$dest"
+          done
       - name: Build installers
         shell: bash
         run: ${{ matrix.command }}
