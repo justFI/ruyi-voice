@@ -1,6 +1,52 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-<defs><linearGradient id="sky" x2=".8" y2="1"><stop stop-color="#66d7ff"/><stop offset=".55" stop-color="#268bff"/><stop offset="1" stop-color="#3844df"/></linearGradient></defs>
-<rect width="128" height="128" rx="32" fill="url(#sky)"/>
-<path fill="#fff" d="M18 87 65 29q4-5 7 1l37 57-38-24z"/>
-<path fill="#b8ebff" d="m38 95 33-24 23 17-24-6z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="ruyiBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F9D84" />
+      <stop offset="52%" stop-color="#0C7BB3" />
+      <stop offset="100%" stop-color="#1E4ED8" />
+    </linearGradient>
+    <radialGradient id="ruyiGlow" cx="28%" cy="22%" r="65%">
+      <stop offset="0%" stop-color="#8CF5DF" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#8CF5DF" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="ruyiMark" x1="20%" y1="15%" x2="85%" y2="85%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#DFFAF4" />
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#ruyiBg)" />
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#ruyiGlow)" />
+  <rect
+    x="26"
+    y="26"
+    width="460"
+    height="460"
+    rx="110"
+    fill="none"
+    stroke="#FFFFFF"
+    stroke-opacity="0.22"
+    stroke-width="4"
+  />
+  <!-- Stylized Ruyi (如意) cloud-scepter loop & flow -->
+  <path
+    d="M154 294 C132 294 114 276 114 252 C114 216 146 190 184 196 C198 156 238 132 282 140 C332 148 366 192 358 242 C352 280 322 308 284 314 C252 319 224 300 220 270 C217 248 232 228 254 226 C272 224 286 236 286 252"
+    fill="none"
+    stroke="url(#ruyiMark)"
+    stroke-width="34"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Flowing wish tail -->
+  <path
+    d="M154 294 C184 294 196 346 256 364 C308 380 356 362 390 328"
+    fill="none"
+    stroke="url(#ruyiMark)"
+    stroke-width="30"
+    stroke-linecap="round"
+  />
+  <!-- Wish spark -->
+  <path
+    d="M366 116 L375 141 L400 150 L375 159 L366 184 L357 159 L332 150 L357 141 Z"
+    fill="#FFFFFF"
+  />
 </svg>

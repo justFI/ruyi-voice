@@ -2,6 +2,13 @@ sky.on("clear", () => document.body.replaceChildren());
 sky.on("mark", (s) => {
   const el = document.createElement("div");
   el.className = s.action;
+  if (s.action === "ripple") {
+    el.style.left = s.x / 10 + "vw";
+    el.style.top = s.y / 10 + "vh";
+    document.body.append(el);
+    setTimeout(() => el.remove(), 460);
+    return;
+  }
   Object.assign(el.style, {
     left: s.x / 10 + "vw",
     top: s.y / 10 + "vh",

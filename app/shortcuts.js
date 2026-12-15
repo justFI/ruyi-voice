@@ -29,6 +29,36 @@ const keys = {
   "italicize selected text": "primary+i",
   "underline the selection": "primary+u",
   "underline selected text": "primary+u",
+  新建标签页: "primary+t",
+  新标签页: "primary+t",
+  打开新标签页: "primary+t",
+  关闭标签页: "primary+w",
+  关掉标签页: "primary+w",
+  下一个标签页: "ctrl+tab",
+  切到下一个标签页: "ctrl+tab",
+  上一个标签页: "ctrl+shift+tab",
+  切到上一个标签页: "ctrl+shift+tab",
+  恢复标签页: "primary+shift+t",
+  重新打开标签页: "primary+shift+t",
+  选中地址栏: "primary+l",
+  地址栏: "primary+l",
+  页面查找: "primary+f",
+  查找: "primary+f",
+  刷新: "primary+r",
+  刷新页面: "primary+r",
+  复制: "primary+c",
+  粘贴: "primary+v",
+  剪切: "primary+x",
+  撤销: "primary+z",
+  全选: "primary+a",
+  保存: "primary+s",
+  回车: "enter",
+  按回车: "enter",
+  放大: "primary+=",
+  缩小: "primary+-",
+  重置缩放: "primary+0",
+  上一页: "pageup",
+  下一页: "pagedown",
 };
 const navigation = {
   "go back": ["primary+[", "alt+left"],
@@ -42,6 +72,15 @@ const navigation = {
   "select to the end of the line": ["primary+shift+right", "shift+end"],
   "select previous word": ["alt+shift+left", "ctrl+shift+left"],
   "select next word": ["alt+shift+right", "ctrl+shift+right"],
+  返回: ["primary+[", "alt+left"],
+  后退: ["primary+[", "alt+left"],
+  前进: ["primary+]", "alt+right"],
+  切换应用: ["primary+tab", "alt+tab"],
+  切换窗口: ["primary+tab", "alt+tab"],
+  回到顶部: ["primary+up", "ctrl+home"],
+  滚到顶部: ["primary+up", "ctrl+home"],
+  滚到底部: ["primary+down", "ctrl+end"],
+  到底部: ["primary+down", "ctrl+end"],
 };
 const press = (text) => ({ action: "press", text });
 function shortcut(text, platform) {
@@ -71,7 +110,17 @@ function shortcut(text, platform) {
     return {
       action: text.startsWith("right") ? "right_click" : "double_click",
     };
-  if (/^(?:take a |copy a )?screenshot$/.test(text))
+  if (/^(?:点一下|点击)$/.test(text)) return { action: "click" };
+  if (text === "双击") return { action: "double_click" };
+  if (/^(?:右键|右键点击)$/.test(text)) return { action: "right_click" };
+  if (/^(?:向下滑一点|往下滑一点|往下滚一点)$/.test(text))
+    return { action: "scroll", dy: 220 };
+  if (/^(?:向上滑一点|往上滑一点|往上滚一点)$/.test(text))
+    return { action: "scroll", dy: -220 };
+  if (
+    /^(?:take a |copy a )?screenshot$/.test(text) ||
+    /^(?:截屏|截图)$/.test(text)
+  )
     return { action: "copy_region", x: 0, y: 0, w: 1000, h: 1000 };
 }
 module.exports = { shortcut };

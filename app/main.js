@@ -34,6 +34,8 @@ const { Gemini } = require("./gemini");
 const LocalVision = require("./local-vision");
 const MiniCPM = require("./minicpm");
 const { Vercel, gatewayModels } = require("./vercel");
+const { DeepSeek, deepseekModels } = require("./deepseek");
+const { TrialDeepSeek, trialStatus, ensureTrial } = require("./trial");
 const { ready, discover } = require("./local-services");
 const { Subscription, Server } = require("./codex");
 const { OpenRouter, catalog } = require("./openrouter");
@@ -56,8 +58,9 @@ const {
   watchMovement,
   alignWindowsPointer,
 } = require("./input-guard");
+const { mapNormalizedPoint, displayForCapture } = require("./coordinates");
 let visibility;
-const provider = () => config.provider || availableKey(config) || "chatgpt";
+const provider = () => config.provider || availableKey(config) || "trial";
 let auth;
 async function account(login) {
   auth?.close("Sign-in cancelled.");
@@ -118,14 +121,110 @@ let bar,
   previous,
   escapeTime = 0,
   idleTimer,
-  clearMarks;
+  clearMarks,
+  capturedDisplayId = null,
+  lastFrameSize = null;
 let config = {},
   configPath,
+  historyPath,
+  historyList = [],
+  activeHistory = null,
   shortcut;
 const ui = (name, data) =>
   !bar.isDestroyed() && bar.webContents.send("ui", name, data);
 const status = (text) => ui("status", text);
+const activity = (text) => ui("activity", text);
+const draft = (text) => ui("draft", text);
+function saveHistory() {
+  if (!historyPath) return;
+  try {
+    fs.writeFileSync(historyPath, JSON.stringify(historyList.slice(0, 50)), {
+      mode: 0o600,
+    });
+  } catch {}
+}
+function startHistory(source, command) {
+  if (!command?.trim()) return;
+  const entry = {
+    id: Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+    at: Date.now(),
+    source,
+    command: command.trim(),
+    steps: [],
+    outcome: "",
+    status: "running",
+  };
+  historyList.unshift(entry);
+  if (historyList.length > 50) historyList.length = 50;
+  activeHistory = entry;
+  saveHistory();
+  ui("historyUpdated", historyList);
+}
+function finishHistory(finalStatus, outcome) {
+  if (!activeHistory) return;
+  activeHistory.status = finalStatus;
+  if (outcome) activeHistory.outcome = outcome;
+  activeHistory = null;
+  saveHistory();
+  ui("historyUpdated", historyList);
+}
+const trace = (text) => {
+  if (activeHistory && text) {
+    activeHistory.steps.push(text);
+    saveHistory();
+  }
+  ui("trace", text);
+};
+const traceClear = () => ui("traceClear");
+function formatStep(s) {
+  const pos =
+    s.x != null && s.y != null
+      ? ` (${Math.round(s.x)}, ${Math.round(s.y)})`
+      : "";
+  switch (s.action) {
+    case "open":
+      return "🚀 打开应用：" + s.text;
+    case "click":
+      return "🖱 点击" + (pos || "当前位置");
+    case "double_click":
+      return "🖱 双击" + (pos || "当前位置");
+    case "right_click":
+      return "🖱 右键点击" + (pos || "当前位置");
+    case "move":
+      return "↗ 移动鼠标到" + pos;
+    case "scroll":
+      return (s.dy >= 0 ? "↕ 向下滚动 " : "↕ 向上滚动 ") + Math.abs(s.dy);
+    case "type":
+      return (
+        "⌨ 输入：「" +
+        s.text.slice(0, 60) +
+        (s.text.length > 60 ? "…" : "") +
+        "」"
+      );
+    case "press":
+      return "⌘ 按键：" + s.text;
+    case "label":
+      return "🏷 标记：「" + s.text + "」" + pos;
+    case "box":
+    case "line":
+      return "📐 标注区域" + pos;
+    case "copy_region":
+      return "📋 截屏到剪贴板";
+    case "record":
+      return "🎬 录屏 " + s.seconds + " 秒";
+    case "wait": {
+      const sec = Number.isFinite(s.seconds)
+        ? Number(s.seconds.toFixed(1))
+        : 0.4;
+      return "⏳ 等待 " + sec + " 秒";
+    }
+    default:
+      return "• " + s.action;
+  }
+}
 const primary = () => screen.getPrimaryDisplay();
+const targetDisplay = () =>
+  displayForCapture(screen.getAllDisplays(), capturedDisplayId, primary());
 const apiKey = () => readKey(provider(), config, safeStorage);
 const permissionState = () =>
   permissions(process.platform, systemPreferences, driver.hypr);
@@ -137,7 +236,7 @@ const updates = new Updates({
   busy: () => busy || voice,
   beforeRestart: () => stop(),
   progress: (text) => {
-    tray?.setToolTip(text || (voice ? listeningTip() : "Opensky"));
+    tray?.setToolTip(text || (voice ? listeningTip() : "Ruyi"));
     ui("updateProgress", text);
   },
 });
@@ -161,7 +260,8 @@ function settings() {
     packaged: app.isPackaged,
     automaticUpdates: !!config.automaticUpdates,
     provider: provider(),
-    fallbackProvider: availableKey(config) || "gemini",
+    fallbackProvider: availableKey(config) || "trial",
+    trial: trialStatus(config),
     defaults,
     models: modelSettings(config),
     liveModels,
@@ -190,6 +290,9 @@ ipcMain.handle("gatewayModels", async () => {
   ]);
   return { models, speech };
 });
+ipcMain.handle("deepseekModels", () => ({
+  models: deepseekModels,
+}));
 let routerList;
 ipcMain.handle("routerModels", async () => {
   routerList = await catalog();
@@ -260,6 +363,16 @@ async function release() {
   bar.blur();
   if (previous) driver.focus?.(previous);
 }
+function watchCtrlC() {
+  if (!globalShortcut.isRegistered("Control+C"))
+    globalShortcut.register("Control+C", () => {
+      stop("已停止（Ctrl + C）");
+    });
+}
+function unwatchCtrlC() {
+  if (globalShortcut.isRegistered("Control+C"))
+    globalShortcut.unregister("Control+C");
+}
 function watchEscape() {
   if (!globalShortcut.isRegistered("Escape"))
     globalShortcut.register("Escape", () => {
@@ -290,73 +403,58 @@ function cancel() {
 function stop(message = "") {
   shortcuts.reset();
   clearTimeout(idleTimer);
+  finishHistory(
+    !message || /停止|Paused|Cancelled/i.test(message) ? "stopped" : "error",
+    message || "已停止",
+  );
   cancel();
   live?.close();
   live = null;
   voice = busy = false;
   visibility?.restore();
-  tray?.setToolTip("Opensky");
+  tray?.setToolTip("Ruyi");
   globalShortcut.unregister("Escape");
+  unwatchCtrlC();
   ui("reset");
-  status(message);
+  activity("");
+  draft("");
+  if (message) ui("reply", message);
+  else status("");
 }
 function listeningTip() {
   return liveModels[provider()] || provider() === "minicpm"
-    ? "Opensky · Sharing screen and microphone"
-    : "Opensky · Listening";
+    ? "Ruyi · Sharing screen and microphone"
+    : "Ruyi · Listening";
 }
 function finish(message) {
   visibility?.restore();
-  tray?.setToolTip(voice ? listeningTip() : "Opensky");
+  tray?.setToolTip(voice ? listeningTip() : "Ruyi");
   disarm();
   busy = false;
-  status(message);
+  unwatchCtrlC();
+  activity("");
+  finishHistory(
+    /停止/.test(message || "") ? "stopped" : "done",
+    message || "Done",
+  );
+  if (message && message !== "Listening…") ui("reply", message);
+  else status(message);
   ui("busy", false);
   if (!voice) {
     globalShortcut.unregister("Escape");
-    ui("release");
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
+      ui("release");
       live?.close();
       live = null;
     }, 90000);
   }
 }
-// Only monitor physical input while a model is deciding what to do.
+// Keep pointer/typing takeover disabled; stop only via explicit command, Stop button, Esc or Ctrl+C.
 const cursor = () =>
   driver.hypr ? driver.cursor() : screen.getCursorScreenPoint();
-let monitor;
-function disarm() {
-  clearInterval(monitor);
-  monitor = null;
-}
-function arm() {
-  disarm();
-  const moved = watchMovement(config.pointerMode);
-  let reading = false;
-  const id = (monitor = setInterval(
-    async () => {
-      if (reading) return;
-      reading = true;
-      let current;
-      try {
-        current = await cursor();
-      } catch (e) {
-        if (id === monitor) stop(e.message);
-        return;
-      } finally {
-        reading = false;
-      }
-      if (id !== monitor) return;
-      if (bar.isDestroyed()) return disarm();
-      if (moved(current) || driver.typing() || bar.isFocused()) {
-        live?.interrupt();
-        finish("Paused · You took control");
-      }
-    },
-    driver.hypr ? 140 : 45,
-  ));
-}
+function disarm() {}
+function arm() {}
 let requestId = 0;
 const requests = new Map();
 ipcMain.on("result", (_, id, value, error) => requests.get(id)?.(value, error));
@@ -384,7 +482,7 @@ async function media(kind, arg) {
       img = img.resize(width >= height ? { width: 1440 } : { height: 1440 });
     return "data:image/jpeg;base64," + img.toJPEG(78).toString("base64");
   }
-  return new Promise((resolve, reject) => {
+  const res = await new Promise((resolve, reject) => {
     const id = ++requestId;
     const timer = setTimeout(
       () => requests.get(id)?.(null, "Screen capture timed out."),
@@ -398,9 +496,35 @@ async function media(kind, arg) {
     });
     ui("media", { id, kind, arg });
   });
+  if (kind === "frame" && res && typeof res === "object" && res.url) {
+    if (res.videoWidth > 0 && res.videoHeight > 0)
+      lastFrameSize = { width: res.videoWidth, height: res.videoHeight };
+    return res.url;
+  }
+  return res;
+}
+function ripple(point, bounds) {
+  if (!overlay || overlay.isDestroyed() || !bounds?.width || !bounds?.height)
+    return;
+  const x = Math.max(
+    0,
+    Math.min(1000, ((point.x - bounds.x) / bounds.width) * 1000),
+  );
+  const y = Math.max(
+    0,
+    Math.min(1000, ((point.y - bounds.y) / bounds.height) * 1000),
+  );
+  if (!overlay.isVisible()) overlay.setBounds(bounds);
+  overlay.showInactive();
+  overlay.webContents.send("mark", { action: "ripple", x, y });
+  clearTimeout(clearMarks);
+  clearMarks = setTimeout(() => {
+    overlay.hide();
+    overlay.webContents.send("clear");
+  }, 520);
 }
 function mark(s) {
-  if (!overlay.isVisible()) overlay.setBounds(primary().bounds);
+  if (!overlay.isVisible()) overlay.setBounds(bounds);
   overlay.showInactive();
   overlay.webContents.send("mark", s);
   clearTimeout(clearMarks);
@@ -436,19 +560,13 @@ async function act(steps, localOnly = false) {
   disarm();
   if (!localOnly) shortcuts.reset();
   const token = epoch;
-  const bounds = driver.hypr ? await driver.monitor() : primary().bounds;
+  const bounds = driver.hypr ? await driver.monitor() : targetDisplay().bounds;
   const mode = pointerMode(config.pointerMode);
   let last = await cursor(),
     result = "";
   const check = async () => {
     const current = await cursor();
     if (token !== epoch) throw Error("Cancelled");
-    if (
-      movedDuringAction(mode, last, current) ||
-      bar.isFocused() ||
-      driver.typing()
-    )
-      throw Error("Paused · You took control");
     return current;
   };
   for (const s of validate(steps)) {
@@ -459,6 +577,7 @@ async function act(steps, localOnly = false) {
     if (!["label", "line", "box", "open", "record"].includes(a))
       observed = await check();
     status(a.replaceAll("_", " ") + "…");
+    trace(formatStep(s));
     if (["label", "box", "line"].includes(a)) {
       mark(s);
       continue;
@@ -495,20 +614,24 @@ async function act(steps, localOnly = false) {
       continue;
     }
     if (a === "wait") {
-      await delay(400);
+      const totalMs = Math.round(
+        Math.min(15, Math.max(0.1, Number(s.seconds) || 0.4)) * 1000,
+      );
+      const end = Date.now() + totalMs;
+      while (Date.now() < end) {
+        if (token !== epoch) throw Error("Cancelled");
+        await delay(Math.min(100, end - Date.now()));
+      }
       continue;
     }
     if (mac && !systemPreferences.isTrustedAccessibilityClient(false))
       throw Error("Allow Accessibility in Settings to control apps.");
     if (s.x != null && (a === "move" || pointerInput)) {
-      const p = {
-        x:
-          bounds.x +
-          Math.min(bounds.width - 1, Math.round((s.x * bounds.width) / 1000)),
-        y:
-          bounds.y +
-          Math.min(bounds.height - 1, Math.round((s.y * bounds.height) / 1000)),
-      };
+      const p = mapNormalizedPoint(
+        s,
+        bounds,
+        driver.hypr ? null : lastFrameSize,
+      );
       const start = last;
       const frames = config.slow ? 16 : 1;
       for (let i = 1; i <= frames; i++) {
@@ -522,7 +645,7 @@ async function act(steps, localOnly = false) {
         );
         if (frames > 1) await delay(12);
       }
-      if (a.includes("click")) await delay(15);
+      if (a.includes("click")) await delay(20);
       if (
         a.includes("click") ||
         (a === "scroll" && process.platform === "win32")
@@ -531,7 +654,7 @@ async function act(steps, localOnly = false) {
     }
     if (pointerInput) {
       if (visibility.park(last)) {
-        await delay(35);
+        await delay(45);
         observed = await check();
       }
       if (process.platform === "win32")
@@ -543,34 +666,49 @@ async function act(steps, localOnly = false) {
         a === "right_click" ? "right" : "left",
         a === "double_click" ? 2 : 1,
       );
+      ripple(last, bounds);
     }
     if (a === "scroll") await driver.scroll(s.dy);
     if (a === "press") {
-      // Otherwise our global stop shortcut intercepts Escape before it
-      // reaches the active app (e.g. leaving a text box in Excalidraw).
+      // Otherwise our global stop shortcuts intercept Escape or Ctrl+C before
+      // they reach the active app.
+      const chord = s.text.trim().toLowerCase().replace(/\s+/g, "");
       const sendEscape =
-        s.text.trim().toLowerCase() === "escape" &&
-        globalShortcut.isRegistered("Escape");
+        chord === "escape" && globalShortcut.isRegistered("Escape");
+      const sendCtrlC =
+        chord === "ctrl+c" && globalShortcut.isRegistered("Control+C");
       if (sendEscape) globalShortcut.unregister("Escape");
+      if (sendCtrlC) unwatchCtrlC();
       try {
         await driver.press(s.text);
       } finally {
         if (sendEscape && token === epoch && (busy || voice)) watchEscape();
+        if (sendCtrlC && token === epoch && busy) watchCtrlC();
       }
     }
     if (a === "type") {
       for (const chunk of linux ? [s.text] : s.text.match(/.{1,60}/gsu)) {
         await check();
         await driver.type(chunk);
-        await delay(12);
+        await delay(6);
       }
     }
-    if (!localOnly) await delay(config.slow ? 250 : 55);
+    if (!localOnly) await delay(config.slow ? 250 : 40);
   }
+  if (
+    !localOnly &&
+    steps.some(
+      (s) =>
+        s.action.includes("click") ||
+        s.action === "open" ||
+        s.action === "press",
+    )
+  )
+    await delay(90);
   return result;
 }
 function configured() {
-  return Boolean(config.provider || availableKey(config));
+  return Boolean(config.provider || availableKey(config) || config.onboarded);
 }
 function connect() {
   if (!configured())
@@ -580,9 +718,22 @@ function connect() {
   clearTimeout(idleTimer);
   if (live) return live;
   const mode = provider();
+  let trialInfo = trialStatus(config);
+  if (mode === "trial") {
+    const ensured = ensureTrial(config);
+    trialInfo = ensured.status;
+    if (ensured.changed && configPath) {
+      config = ensured.config;
+      try {
+        fs.writeFileSync(configPath, JSON.stringify(config), { mode: 0o600 });
+      } catch {}
+    }
+  }
   const key = apiKey();
   if (mode === "vercel" && !key)
     throw Error("Add your Vercel AI Gateway API key in Settings.");
+  if (mode === "deepseek" && !key)
+    throw Error("Add your DeepSeek API key in Settings.");
   if (mode === "openrouter" && !key)
     throw Error("Add your OpenRouter API key in Settings.");
   if (mode === "api" && !key)
@@ -590,6 +741,7 @@ function connect() {
       "Add an OpenAI API key in Settings for voice and screen requests.",
     );
   const Client = {
+    trial: TrialDeepSeek,
     chatgpt: Subscription,
     api: Live,
     gemini: Gemini,
@@ -599,18 +751,33 @@ function connect() {
     minicpm: MiniCPM,
     openrouter: OpenRouter,
     vercel: Vercel,
+    deepseek: DeepSeek,
   }[mode];
   let settled;
   function prepare() {
     if (visibility.park()) {
-      tray.setToolTip(voice ? listeningTip() : "Opensky · Working");
-      settled = delay(55);
+      tray.setToolTip(voice ? listeningTip() : "Ruyi · Working");
+      settled = delay(65);
     }
   }
   return (live = new Client(key, {
     prepare,
     provider: mode,
     model: modelSettings(config)[mode],
+    trialEndpoint: trialInfo.endpoint,
+    trialDeviceId: trialInfo.deviceId,
+    trialToken: config.trialToken || "",
+    onTrialToken: (token) => {
+      if (!token || config.trialToken === token) return;
+      config = { ...config, trialToken: token };
+      if (configPath) {
+        try {
+          fs.writeFileSync(configPath, JSON.stringify(config), { mode: 0o600 });
+        } catch {}
+      }
+    },
+    getTrialRemaining: () => trialStatus(config).remainingMs,
+    onTrialExpired: () => ui("trialExpired", trialStatus(config)),
     speed: config.speed,
     selected: (model) => ui("model", model),
     audioEnabled: !!config.routerAudio,
@@ -621,7 +788,14 @@ function connect() {
     cancel,
     shortcuts,
     act,
+    trace,
+    traceClear,
+    activity,
+    draft,
+    recordCommand: (source, text) => startHistory(source, text),
     done: finish,
+    play: (audio) => ui("speak", audio),
+    stopPlay: () => ui("stopSpeak"),
     preview: () => visibility?.restore(),
     error: (message) => {
       stop(message);
@@ -637,6 +811,7 @@ function connect() {
       busy = true;
       ui("busy", true);
       watchEscape();
+      watchCtrlC();
       status(text);
     },
     frame: async (background = false) => {
@@ -645,12 +820,32 @@ function connect() {
       if (background !== true) prepare();
       await settled;
       if (token !== epoch) return "";
-      return media("frame");
+      const img = await media("frame");
+      if (token === epoch && background !== true) visibility?.restore();
+      return img;
     },
     arm,
   }));
 }
 ipcMain.handle("settings", settings);
+ipcMain.handle("licenses", () => {
+  const candidates = [
+    path.join(__dirname, "../THIRD_PARTY_LICENSES.md"),
+    path.join(process.resourcesPath || "", "THIRD_PARTY_LICENSES.md"),
+    path.join(__dirname, "../LICENSE"),
+  ];
+  for (const file of candidates) {
+    if (file && fs.existsSync(file)) return fs.readFileSync(file, "utf8");
+  }
+  return "MIT License — Copyright (c) 2026 Saad Kamal and Opensky contributors.";
+});
+ipcMain.handle("history", () => historyList);
+ipcMain.handle("clearHistory", () => {
+  historyList = [];
+  activeHistory = null;
+  saveHistory();
+  return [];
+});
 ipcMain.handle("localModels", (_, id) => discover(id));
 ipcMain.handle("localGuide", () =>
   shell.openExternal(
@@ -668,6 +863,8 @@ ipcMain.handle("getKey", (_, id) => {
     return shell.openExternal("https://openrouter.ai/settings/keys");
   if (id === "api")
     return shell.openExternal("https://platform.openai.com/api-keys");
+  if (id === "deepseek")
+    return shell.openExternal("https://platform.deepseek.com/api_keys");
 });
 ipcMain.handle("save", (_, prefs) => {
   const next = saveConfig(config, prefs, safeStorage);
@@ -729,13 +926,17 @@ ipcMain.handle("voice", async (_, automatic = false) => {
     status(
       provider() === "chatgpt"
         ? "Connecting to ChatGPT…"
-        : liveModels[provider()]
-          ? "Connecting to Gemini Live…"
-          : provider() === "openrouter"
-            ? "Preparing OpenRouter…"
-            : provider() === "minicpm"
-              ? "Loading MiniCPM Live…"
-              : "Checking local Whisper…",
+        : provider() === "trial"
+          ? "Starting Ruyi 10-min Trial…"
+          : provider() === "deepseek"
+            ? "Connecting to DeepSeek…"
+            : liveModels[provider()]
+              ? "Connecting to Gemini Live…"
+              : provider() === "openrouter"
+                ? "Preparing OpenRouter…"
+                : provider() === "minicpm"
+                  ? "Loading MiniCPM Live…"
+                  : "Checking local Whisper…",
     );
     await client.voiceReady();
   }
@@ -787,7 +988,11 @@ ipcMain.on("command", async (_, input) => {
   }
   if (live) live.interrupt();
   else cancel();
+  traceClear();
+  startHistory("text", input);
+  trace("⌨ 指令：「" + input.trim() + "」");
   watchEscape();
+  watchCtrlC();
   clearTimeout(idleTimer);
   const token = epoch;
   busy = true;
@@ -842,6 +1047,7 @@ if (!app.requestSingleInstanceLock() || process.argv.includes("--stop"))
 else
   app.whenReady().then(() => {
     configPath = path.join(app.getPath("userData"), "preferences.json");
+    historyPath = path.join(app.getPath("userData"), "history.json");
     if (fs.existsSync(configPath)) {
       try {
         const saved = JSON.parse(fs.readFileSync(configPath, "utf8"));
@@ -849,6 +1055,12 @@ else
       } catch {
         console.warn("Could not read preferences. Using defaults.");
       }
+    }
+    if (fs.existsSync(historyPath)) {
+      try {
+        const saved = JSON.parse(fs.readFileSync(historyPath, "utf8"));
+        if (Array.isArray(saved)) historyList = saved.slice(0, 50);
+      } catch {}
     }
     session.defaultSession.setDisplayMediaRequestHandler(
       async (req, callback) => {
@@ -858,9 +1070,12 @@ else
             types: ["screen"],
             thumbnailSize: { width: 0, height: 0 },
           });
+          const current = primary();
           const video =
-            sources.find((s) => s.display_id === String(primary().id)) ||
+            sources.find((s) => s.display_id === String(current.id)) ||
             (sources.length === 1 ? sources[0] : null);
+          capturedDisplayId = video?.display_id || current.id;
+          lastFrameSize = null;
           callback(video ? { video } : {});
         } catch {
           callback({});
@@ -886,24 +1101,50 @@ else
         bar.hide();
       } else show();
     };
-    shortcut = globalShortcut.register("Control+Space", toggle)
-      ? "Ctrl + Space"
-      : globalShortcut.register("Alt+Space", toggle)
-        ? "Alt + Space"
-        : "Tray only";
+    shortcut = mac
+      ? globalShortcut.register("Alt+Space", toggle)
+        ? "Option + Space"
+        : globalShortcut.register("Control+Space", toggle)
+          ? "Ctrl + Space"
+          : "Tray only"
+      : globalShortcut.register("Control+Space", toggle)
+        ? "Ctrl + Space"
+        : globalShortcut.register("Alt+Space", toggle)
+          ? "Alt + Space"
+          : "Tray only";
     tray = new Tray(
       nativeImage
         .createFromPath(path.join(__dirname, "../assets/tray.png"))
         .resize({ width: 18, height: 18 }),
     );
-    tray.setToolTip("Opensky");
+    tray.setToolTip("Ruyi");
+    const loginItem =
+      app.isPackaged && (mac || process.platform === "win32")
+        ? [
+            {
+              label: "Launch at Login",
+              type: "checkbox",
+              checked: app.getLoginItemSettings().openAtLogin,
+              click: (item) =>
+                app.setLoginItemSettings({ openAtLogin: item.checked }),
+            },
+          ]
+        : [];
     tray.setContextMenu(
       Menu.buildFromTemplate([
-        { label: "Show Opensky", click: show },
+        { label: "Show Ruyi", click: show },
         { label: "Stop", click: () => stop() },
+        ...loginItem,
+        {
+          label: "About Ruyi & Open Source Licenses…",
+          click: () => {
+            show();
+            ui("openAbout");
+          },
+        },
         { label: "Check for Updates…", click: () => updates.check() },
         { type: "separator" },
-        { label: "Quit Opensky", click: () => app.quit() },
+        { label: "Quit Ruyi", click: () => app.quit() },
       ]),
     );
     tray.on("click", show);
@@ -915,9 +1156,16 @@ else
         bar.hide();
       } else show();
     });
-    screen.on("display-metrics-changed", () =>
-      position(bar.getBounds().height),
-    );
+    const onDisplayChange = () => {
+      capturedDisplayId = null;
+      lastFrameSize = null;
+      ui("release");
+      if (!overlay.isDestroyed()) overlay.setBounds(primary().bounds);
+      position(bar.getBounds().height);
+    };
+    screen.on("display-metrics-changed", onDisplayChange);
+    screen.on("display-added", onDisplayChange);
+    screen.on("display-removed", onDisplayChange);
     bar.once("ready-to-show", show);
     bar.on("closed", () => {
       disarm();

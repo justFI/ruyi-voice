@@ -19,6 +19,7 @@ function command() {
           "/opt/homebrew/bin",
           "/usr/local/bin",
           "/Applications/Codex.app/Contents/Resources",
+          "/Applications/ChatGPT.app/Contents/Resources",
         ]),
     ...(process.env.PATH || "").split(delimiter),
   ];

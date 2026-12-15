@@ -13,3 +13,5 @@ dist/
 *.key
 coverage/
 preferences.json
+history.json
+.wrangler/

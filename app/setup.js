@@ -1,15 +1,19 @@
 const names = {
+  trial: "Ruyi Free Trial",
   chatgpt: "ChatGPT",
   api: "OpenAI",
   gemini: "Google Gemini",
   routerlive: "OpenRouter",
   openrouter: "OpenRouter",
+  deepseek: "DeepSeek",
   vercel: "Vercel AI Gateway",
   ollama: "Ollama",
   studio: "MonstarX Studio",
   minicpm: "Local live",
 };
 const descriptions = {
+  trial:
+    "Try Ruyi immediately with a 10-minute DeepSeek Flash (vision + voice) free trial via your secure trial relay. Switch to your own API key or ChatGPT Codex anytime.",
   chatgpt:
     "Uses your Codex sign-in and ChatGPT plan limits. Selected screen images and voice clips go to ChatGPT.",
   api: "OpenAI bills Realtime separately from ChatGPT. While listening, audio streams to OpenAI along with selected screen images.",
@@ -21,6 +25,8 @@ const descriptions = {
     "Gemini 4 Neon Fast uses Vercel’s higher-priced Fast tier. Vercel and the model provider receive prompts and screenshots on demand. Voice uses local Whisper.",
   openrouter:
     "OpenRouter bills your API account. Your prompts, screen images and voice clips may go to third-party model providers.",
+  deepseek:
+    "Uses your official DeepSeek API key. DeepSeek Flash sees your screen, and DeepSeek ASR & TTS handle voice commands and spoken replies.",
   ollama:
     "Choose a local vision model. Turn off Ollama cloud features. Whisper runs on this computer for voice commands.",
   studio:
@@ -49,6 +55,8 @@ const canSpeak = () =>
   !speechBlocked() &&
   (choices.some((m) => m.id === modelId() && m.audio) ||
     selected() === "api" ||
+    selected() === "deepseek" ||
+    selected() === "trial" ||
     (["ollama", "vercel"].includes(selected()) && localSpeech));
 
 function loadLanguages() {
@@ -97,8 +105,14 @@ function warning(text = "") {
   if (text) $("setupError").scrollIntoView({ block: "nearest" });
 }
 function displayModel(provider, id) {
+  let suffix = "";
+  if (provider === "trial" && prefs?.trial) {
+    suffix = prefs.trial.expired
+      ? " · Trial ended"
+      : " · " + prefs.trial.formatted + " left";
+  }
   $("activeModel").textContent =
-    names[provider] + " · " + (id || "Automatic model");
+    names[provider] + " · " + (id || "Automatic model") + suffix;
   $("identity").hidden = !$("settings").hidden;
 }
 function buttons() {
@@ -221,6 +235,7 @@ async function loadProvider(login = false, detect = false, refresh = false) {
   warning();
   $("api").hidden = !cred;
   $("plan").hidden = id !== "chatgpt";
+  $("trialPanel").hidden = id !== "trial";
   $("localPanel").hidden = !localProviders.includes(id) && id !== "vercel";
   localSpeech = false;
   $("notice").textContent = descriptions[id];
@@ -256,6 +271,28 @@ async function loadProvider(login = false, detect = false, refresh = false) {
         { id: "gpt-realtime-2.1-mini", audio: true },
         { id: "gpt-realtime", audio: true },
       ],
+      true,
+    );
+    return;
+  }
+  if (id === "trial") {
+    const info = prefs.trial || {};
+    $("trialUrl").value = info.endpoint || "";
+    $("trialState").textContent = info.expired
+      ? "10-minute free trial ended · Switch to your own key or Codex"
+      : info.configured
+        ? "10-min DeepSeek Trial · " + info.formatted + " remaining"
+        : "10-min Trial ready · Connect your Cloudflare relay URL or use own key";
+    populate([{ id: "deepseek-flash", audio: true }]);
+    return;
+  }
+  if (id === "deepseek") {
+    const result = await sky.invoke("deepseekModels");
+    if (ticket !== generation) return;
+    populate(
+      result.models.length
+        ? result.models
+        : [{ id: prefs.models.deepseek, audio: true }],
       true,
     );
     return;
@@ -491,15 +528,18 @@ async function openSettings(saved, reconnect = false) {
   prefs = saved || (await sky.invoke("settings"));
   tested.clear();
   first = !prefs.onboarded;
-  $("title").textContent = first ? "Welcome to Opensky" : "Opensky settings";
+  $("title").textContent = first ? "Welcome to Ruyi" : "Ruyi settings";
   $("subtitle").textContent = first
-    ? "Choose a connection, then check access."
-    : "Manage your connection and desktop access.";
+    ? "Start your 10-minute DeepSeek trial or bring your own key."
+    : "Manage your connection, desktop access, and licenses.";
   $("command").hidden = $("identity").hidden = true;
+  $("historyPanel").hidden = true;
+  $("draft").hidden = true;
+  clearTrace();
   $("settings").hidden = false;
   $("shortcut").textContent = prefs.shortcut;
   $("pointerMode").value = prefs.pointerMode;
-  $("appVersion").textContent = "Opensky " + prefs.version;
+  $("appVersion").textContent = "Ruyi " + prefs.version;
   $("updateRow").hidden = !prefs.packaged;
   $("automaticUpdates").checked = prefs.automaticUpdates;
   $("provider").value = prefs.provider;
@@ -549,6 +589,7 @@ async function save(listen) {
       key: cred ? $("key").value.trim() : "",
       remove,
       preferences: $("preferences").value,
+      trialUrl: $("trialUrl").value.trim(),
       slow: $("slow").checked,
       autoListen: canSpeak() && $("autoListen").checked && (!first || start),
     });
@@ -618,3 +659,38 @@ $("automaticUpdates").onchange = async () => {
     toggle.disabled = false;
   }
 };
+$("switchOwnKey").onclick = () => {
+  $("provider").value = "deepseek";
+  loadProvider();
+  $("key").focus();
+};
+$("aboutLicenses").ontoggle = async () => {
+  if (!$("aboutLicenses").open || $("aboutLicenses").dataset.loaded) return;
+  try {
+    $("licenseText").textContent = await sky.invoke("licenses");
+    $("aboutLicenses").dataset.loaded = "1";
+  } catch {
+    $("licenseText").textContent =
+      "MIT License — Copyright (c) 2026 Saad Kamal and Opensky contributors.";
+  }
+};
+setInterval(() => {
+  if (
+    prefs?.provider === "trial" &&
+    prefs.trial?.started &&
+    !prefs.trial.expired
+  ) {
+    const rem = Math.max(
+      0,
+      prefs.trial.totalMs - (Date.now() - prefs.trial.startedAt),
+    );
+    const sec = Math.ceil(rem / 1000);
+    prefs.trial.remainingMs = rem;
+    prefs.trial.expired = rem <= 0;
+    prefs.trial.formatted =
+      String(Math.floor(sec / 60)).padStart(2, "0") +
+      ":" +
+      String(sec % 60).padStart(2, "0");
+    if ($("settings").hidden) displayModel("trial", prefs.models.trial);
+  }
+}, 1000);

@@ -172,6 +172,34 @@ i:last-child {
   border-top: 1px solid var(--line);
   margin: 0 14px;
 }
+#draft {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 14px 8px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: light-dark(#155ee910, #89b6ff18);
+  border: 1px dashed light-dark(#155ee944, #89b6ff55);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+  user-select: text;
+}
+.draftTag {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--blue);
+  background: light-dark(#155ee918, #89b6ff22);
+  padding: 1px 6px;
+  border-radius: 6px;
+  margin-top: 1px;
+}
+#draftText {
+  overflow-wrap: anywhere;
+  flex: 1;
+}
 #response {
   align-items: flex-start;
   justify-content: space-between;
@@ -188,6 +216,132 @@ i:last-child {
 #dismiss {
   font-size: 19px;
   padding: 0 6px;
+}
+#trace {
+  list-style: none;
+  margin: 0 14px 10px;
+  padding: 8px 10px;
+  background: light-dark(#155ee90c, #ffffff0a);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  max-height: 140px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  user-select: text;
+}
+#trace li {
+  overflow-wrap: anywhere;
+  padding: 1px 0;
+}
+#trace li:last-child {
+  color: var(--ink);
+}
+#historyPanel {
+  border-top: 1px solid var(--line);
+  margin: 0 14px 10px;
+  padding: 10px 2px 4px;
+}
+.historyHeader {
+  margin-bottom: 8px;
+  padding: 0 4px;
+}
+.historyActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+#clearHistoryBtn {
+  font-size: 12px;
+  padding: 3px 8px;
+}
+#closeHistoryBtn {
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 6px;
+}
+#historyList {
+  max-height: 320px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.historyEmpty {
+  text-align: center;
+  color: var(--muted);
+  font-size: 12.5px;
+  padding: 18px 8px;
+}
+.historyItem {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: light-dark(#155ee907, #ffffff06);
+  user-select: text;
+}
+.historyTop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.historyCmd {
+  font-size: 13px;
+  font-weight: 550;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.historyMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.historyBadge {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--line);
+  font-size: 11px;
+}
+.historyBadge.done {
+  color: light-dark(#057253, #80e8c5);
+}
+.historyBadge.error {
+  color: light-dark(#b3341c, #ff9d8a);
+}
+.historyRerun {
+  font-size: 12px;
+  color: var(--blue);
+  padding: 2px 7px;
+  flex-shrink: 0;
+}
+.historyOutcome {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.historySteps {
+  margin-top: 4px;
+  font-size: 11.5px;
+}
+.historySteps summary {
+  padding: 2px 0;
+  color: var(--blue);
+}
+.historySteps ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 4px 0 0 8px;
+  border-left: 2px solid var(--line);
+}
+.historySteps li {
+  padding: 1px 0;
+  overflow-wrap: anywhere;
 }
 #settings {
   padding: 15px 6px 18px;
@@ -404,10 +558,50 @@ nav [aria-pressed="true"] {
   gap: 12px;
 }
 #localPanel,
-#plan {
+#plan,
+#trialPanel {
   font-size: 12px;
   color: var(--blue);
   margin-top: 7px;
+}
+#trialPanel {
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: light-dark(#0f9d8412, #0f9d8422);
+  border: 1px solid light-dark(#0f9d8438, #4ce2c444);
+  color: var(--ink);
+}
+#trialState {
+  color: light-dark(#097360, #76f2d8);
+  font-weight: 600;
+}
+#switchOwnKey {
+  color: var(--blue);
+  padding: 2px 6px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+#trialPanel label {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+#licenseText {
+  margin: 8px 0 0;
+  padding: 10px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: light-dark(#00000008, #ffffff08);
+  font:
+    11px/1.45 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  white-space: pre-wrap;
+  user-select: text;
+  color: var(--ink);
 }
 .permission {
   display: flex;

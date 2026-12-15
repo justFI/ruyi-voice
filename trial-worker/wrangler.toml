@@ -1,0 +1,10 @@
+name = "ruyi-trial"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# Create a free KV namespace first:
+#   npx wrangler kv namespace create TRIAL_KV
+# Then replace the id below with the generated namespace id.
+[[kv_namespaces]]
+binding = "TRIAL_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"

@@ -9,32 +9,371 @@ class ChatCompletions {
     this.key = key;
     this.request = request;
     this.history = [];
+    this.running = false;
+    this.currentGoal = "";
+    this.taskQueue = [];
+    this.draftParts = [];
+    this.draftPending = 0;
+    this.draftTimer = null;
+    this.draftQueue = Promise.resolve();
+    this.draftProbe = null;
+    this.lastSpeechEndAt = 0;
     this.rate = this.constructor.rate;
     this.speech = new Speech(
       () => {
+        if (this.constructor.guardBusySpeech) {
+          this.stopPlay?.();
+          if (!this.running) {
+            clearTimeout(this.draftTimer);
+            this.draftTimer = null;
+            this.activity?.(
+              this.draftParts.length ? "继续聆听补充…" : "正在听你说话…",
+            );
+          }
+          return;
+        }
         this.interrupt();
         this.status("Listening…");
       },
-      (audio) => this.ask(null, audio),
-      this.prepare,
+      (audio) => {
+        if (this.constructor.guardBusySpeech) {
+          if (this.running) {
+            this.handleBusyAudio(audio).catch(() => {});
+            return;
+          }
+          this.handleDraftAudio(audio).catch(() => {});
+          return;
+        }
+        this.ask(null, audio);
+      },
+      () => {
+        if (this.constructor.guardBusySpeech) return;
+        this.prepare?.();
+      },
       this.rate,
     );
   }
   audio(data) {
     this.speech.push(data);
   }
-  async ask(text, audio) {
+  joinDraft(parts) {
+    let out = "";
+    for (const raw of parts) {
+      const part = raw.trim();
+      if (!part) continue;
+      if (!out) {
+        out = part;
+        continue;
+      }
+      if (/[，,。！？!?;；：:、]$/.test(out)) out += part;
+      else if (/[a-zA-Z0-9]$/.test(out) && /^[a-zA-Z0-9]/.test(part))
+        out += " " + part;
+      else out += "，" + part;
+    }
+    return out;
+  }
+  clearDraft() {
+    clearTimeout(this.draftTimer);
+    this.draftTimer = null;
+    this.draftProbe?.abort();
+    this.draftProbe = null;
+    this.draftParts = [];
+    this.draftPending = 0;
+    this.draftQueue = Promise.resolve();
+    this.draft?.("");
+  }
+  scheduleDraftFlush() {
+    clearTimeout(this.draftTimer);
+    this.draftTimer = null;
+    if (!this.draftParts.length || this.draftPending > 0 || this.speech.active)
+      return;
+    const combined = this.joinDraft(this.draftParts);
+    const silenceMs =
+      this.draftSilenceMs ??
+      (this.draftWaitMs ? this.draftWaitMs(combined) : null) ??
+      this.constructor.draftSilenceMs ??
+      450;
+    const elapsed = Date.now() - this.lastSpeechEndAt;
+    const wait = Math.max(0, silenceMs - elapsed);
+    this.draftTimer = setTimeout(() => {
+      this.draftTimer = null;
+      if (
+        !this.running &&
+        this.draftParts.length &&
+        this.draftPending === 0 &&
+        !this.speech.active
+      )
+        this.flushDraft();
+    }, wait);
+  }
+  flushDraft() {
+    clearTimeout(this.draftTimer);
+    this.draftTimer = null;
+    const combined = this.joinDraft(this.draftParts);
+    this.draftParts = [];
+    this.draft?.("");
+    this.activity?.("");
+    if (!combined) return;
+    this.traceClear?.();
+    this.recordCommand?.("voice", combined);
+    this.trace?.("🎙 语音：「" + combined + "」");
+    const step = this.shortcuts.match(combined, this.language);
+    if (step) {
+      this.running = true;
+      this.currentGoal = combined;
+      const turn = new AbortController();
+      this.turn = turn;
+      Promise.resolve()
+        .then(async () => {
+          const result = await this.act(validate([step]), true);
+          if (turn.signal.aborted) return;
+          this.shortcuts.completed(step);
+          this.done(result || "Done · " + combined);
+        })
+        .catch((e) => {
+          if (!turn.signal.aborted) this.fail(e.message);
+        })
+        .finally(() => {
+          if (this.turn === turn) {
+            this.running = false;
+            this.currentGoal = "";
+          }
+        });
+      return;
+    }
+    this.ask(combined, null, true).catch((e) => this.fail(e.message));
+  }
+  async handleDraftAudio(audio) {
+    if (!this.transcribe) return;
+    this.lastSpeechEndAt = Date.now();
+    clearTimeout(this.draftTimer);
+    this.draftTimer = null;
+    if (!this.draftProbe || this.draftProbe.signal.aborted)
+      this.draftProbe = new AbortController();
+    const signal = this.draftProbe.signal;
+    this.draftPending++;
+    this.activity?.(this.draftParts.length ? "识别补充片段…" : "正在识别语音…");
+    const asrTask = this.transcribe(audio, signal).catch(() => "");
+    this.draftQueue = this.draftQueue.then(async () => {
+      let shouldSubmit = false;
+      let cancelled = false;
+      try {
+        const heard = (await asrTask).trim();
+        if (signal.aborted || this.running) return;
+        const parsed = this.parseDraftSegment
+          ? this.parseDraftSegment(heard, this.draftParts.length > 0)
+          : { action: heard ? "append" : "ignore", text: heard };
+        if (parsed.action === "cancel") {
+          cancelled = true;
+        } else if (parsed.action === "append" && parsed.text) {
+          this.draftParts.push(parsed.text);
+        } else if (parsed.action === "submit") {
+          if (parsed.text) this.draftParts.push(parsed.text);
+          shouldSubmit = this.draftParts.length > 0;
+        }
+      } finally {
+        this.draftPending = Math.max(0, this.draftPending - 1);
+      }
+      if (signal.aborted || this.running) return;
+      if (cancelled) {
+        this.clearDraft();
+        this.activity?.("已取消语音草稿");
+        return;
+      }
+      if (shouldSubmit) {
+        this.flushDraft();
+        return;
+      }
+      if (this.draftParts.length) {
+        this.draft?.(this.joinDraft(this.draftParts));
+        this.activity?.("停顿片刻自动执行 · 说「执行」立即提交");
+        this.scheduleDraftFlush();
+      } else if (this.draftPending === 0 && !this.speech.active) {
+        this.draft?.("");
+        this.activity?.("");
+      }
+    });
+    await this.draftQueue;
+  }
+  runNextQueued() {
+    if (this.closed || this.running || !this.taskQueue.length) return;
+    const next = this.taskQueue.shift();
+    if (!next) return;
+    this.trace?.(
+      "▶ 开始执行排队任务：「" +
+        next +
+        "」" +
+        (this.taskQueue.length ? `（剩余 ${this.taskQueue.length} 项）` : ""),
+    );
+    this.recordCommand?.("voice", next);
+    const shortcut = this.shortcuts.match(next, this.language);
+    if (shortcut) {
+      this.running = true;
+      this.currentGoal = next;
+      const turn = new AbortController();
+      this.turn = turn;
+      Promise.resolve()
+        .then(async () => {
+          const result = await this.act(validate([shortcut]), true);
+          if (turn.signal.aborted) return;
+          this.shortcuts.completed(shortcut);
+          this.done(result || "Done · " + next);
+        })
+        .catch((e) => {
+          if (!turn.signal.aborted) this.fail(e.message);
+        })
+        .finally(() => {
+          if (this.turn === turn) {
+            this.running = false;
+            this.currentGoal = "";
+            if (!turn.signal.aborted) this.runNextQueued();
+          }
+        });
+      return;
+    }
+    this.ask(next, null, true).catch((e) => this.fail(e.message));
+  }
+  async handleBusyAudio(audio) {
+    if (!this.transcribe) return;
+    this.probe?.abort();
+    const probe = new AbortController();
+    this.probe = probe;
+    try {
+      const heard = await this.transcribe(audio, probe.signal);
+      if (probe.signal.aborted || !heard) return;
+      if (!this.running) {
+        const parsed = this.parseDraftSegment
+          ? this.parseDraftSegment(heard, false)
+          : { action: "append", text: heard };
+        if (parsed.action === "ignore" || parsed.action === "cancel") return;
+        const clean = parsed.text || heard;
+        if (!clean) return;
+        this.traceClear?.();
+        this.recordCommand?.("voice", clean);
+        this.trace?.("🎙 语音：「" + clean + "」");
+        await this.ask(clean, null, true);
+        return;
+      }
+      const goal = this.currentGoal;
+      const decision = this.classifyBusySpeech
+        ? await this.classifyBusySpeech(heard, goal, probe.signal)
+        : "IGNORE";
+      if (probe.signal.aborted || !this.running) return;
+      if (decision === "STOP") {
+        this.taskQueue = [];
+        this.trace?.("🛑 语音停止：「" + heard + "」");
+        this.interrupt();
+        this.done("已停止动作");
+        return;
+      }
+      if (decision === "QUEUE") {
+        this.taskQueue.push(heard);
+        this.trace?.(
+          `📋 已加入排队（第 ${this.taskQueue.length} 项）：「${heard}」`,
+        );
+        this.activity?.(`排队中：${this.taskQueue.length} 项`);
+        return;
+      }
+      if (decision === "MERGE") {
+        const combined = this.joinDraft([goal, heard]);
+        this.trace?.("🔗 关联合入当前任务：「" + heard + "」");
+        const preservedQueue = this.taskQueue;
+        this.taskQueue = [];
+        this.interrupt();
+        this.taskQueue = preservedQueue;
+        this.recordCommand?.("voice", combined);
+        const mergedPrompt =
+          `当前任务原本是「${goal}」（部分步骤可能已执行，请先观察最新屏幕），` +
+          `用户刚刚补充了关联内容：「${heard}」。` +
+          `请将前后合为同一条完整任务继续执行，不要重复已完成的操作。`;
+        await this.ask(mergedPrompt, null, true, combined);
+        return;
+      }
+      if (decision === "CONFLICT" || decision === "MODIFY") {
+        this.trace?.("⚡ 指令冲突，停止前一条并切换：「" + heard + "」");
+        const preservedQueue = this.taskQueue;
+        this.taskQueue = [];
+        this.interrupt();
+        this.taskQueue = preservedQueue;
+        this.recordCommand?.("voice", heard);
+        const shortcut = this.shortcuts.match(heard, this.language);
+        if (shortcut) {
+          this.running = true;
+          this.currentGoal = heard;
+          const turn = new AbortController();
+          this.turn = turn;
+          try {
+            const result = await this.act(validate([shortcut]), true);
+            if (turn.signal.aborted) return;
+            this.shortcuts.completed(shortcut);
+            this.done(result || "Done · " + heard);
+          } finally {
+            if (this.turn === turn) {
+              this.running = false;
+              this.currentGoal = "";
+              if (!turn.signal.aborted) this.runNextQueued();
+            }
+          }
+          return;
+        }
+        const nextPrompt = goal
+          ? `原任务是「${goal}」（已停止），用户刚刚下达了新的替代/修改指令：${heard}`
+          : heard;
+        await this.ask(nextPrompt, null, true, heard);
+        return;
+      }
+      this.trace?.("💬 任务继续（忽略无关语音：「" + heard + "」）");
+    } catch {
+      // Never let a background voice probe disturb the active task.
+    } finally {
+      if (this.probe === probe) this.probe = null;
+    }
+  }
+  async ask(text, audio, fromVoice = Boolean(audio), goalOverride = "") {
+    this.clearDraft();
     this.turn?.abort();
     const { label, endpoint } = this.constructor;
     const turn = new AbortController();
     this.turn = turn;
+    this.running = true;
+    this.currentGoal = goalOverride || (typeof text === "string" ? text : "");
     try {
+      const spoken = fromVoice;
       if (audio && this.transcribe) {
         this.arm();
-        this.status("Transcribing locally…");
+        if (this.constructor.guardBusySpeech) {
+          this.activity?.("正在识别语音…");
+        } else {
+          this.traceClear?.();
+          this.status(
+            this.constructor.transcribeStatus || "Transcribing locally…",
+          );
+        }
         text = await this.transcribe(audio, turn.signal);
         if (turn.signal.aborted) return;
-        if (!text) return this.done("Listening…");
+        if (this.constructor.guardBusySpeech) {
+          const idleIntent =
+            !text || !text.trim()
+              ? "IGNORE"
+              : this.classifyBusySpeech
+                ? await this.classifyBusySpeech(text, "", turn.signal)
+                : "MODIFY";
+          if (turn.signal.aborted) return;
+          if (idleIntent === "IGNORE") {
+            this.activity?.("");
+            return;
+          }
+          if (idleIntent === "STOP") {
+            this.activity?.("");
+            return;
+          }
+          this.traceClear?.();
+        } else if (!text) {
+          return this.done("Listening…");
+        }
+        this.currentGoal = text;
+        this.recordCommand?.("voice", text);
+        this.trace?.("🎙 语音：「" + text + "」");
         const step = this.shortcuts.match(text, this.language);
         if (step) {
           const result = await this.act(validate([step]), true);
@@ -46,7 +385,16 @@ class ChatCompletions {
         audio = null;
       }
       const messages = [
-        { role: "system", content: instructions + "\n" + this.preferences },
+        {
+          role: "system",
+          content: [
+            instructions,
+            this.constructor.extraInstructions,
+            this.preferences,
+          ]
+            .filter(Boolean)
+            .join("\n"),
+        },
         ...this.history,
       ];
       const prompt = audio
@@ -55,9 +403,21 @@ class ChatCompletions {
             input_audio: { format: "wav", data: audio.split(",")[1] },
           }
         : { type: "text", text };
-      for (let i = 0; i < 20; i++) {
+      let retries = 0;
+      let actionRounds = 0;
+      let waitRounds = 0;
+      let consecutiveWaits = 0;
+      const maxActionRounds = this.constructor.maxActionRounds ?? 60;
+      const maxWaitRounds = this.constructor.maxWaitRounds ?? 60;
+      const waitBackoff = [0.5, 1.5, 3, 5];
+      for (
+        let i = 0;
+        actionRounds < maxActionRounds && waitRounds < maxWaitRounds;
+        i++
+      ) {
         this.arm();
         this.status("Looking…");
+        this.trace?.(i ? "👀 重新查看屏幕" : "👀 查看屏幕");
         const url = await this.frame();
         if (turn.signal.aborted) return;
         const content = [
@@ -68,6 +428,7 @@ class ChatCompletions {
         ];
         messages.push({ role: "user", content });
         this.status("Thinking…");
+        const startedAt = Date.now();
         const res = await this.request(endpoint, {
           method: "POST",
           redirect: "error",
@@ -105,6 +466,8 @@ class ChatCompletions {
         const message = (await res.json()).choices?.[0]?.message;
         if (turn.signal.aborted) return;
         if (!message) throw Error("No response from " + label + ".");
+        const secs = ((Date.now() - startedAt) / 1000).toFixed(2);
+        this.trace?.(`⚡ ${label} 响应 · ${secs}s`);
         if (!message.tool_calls?.length) {
           if (typeof message.content !== "string" || !message.content.trim())
             throw Error("No answer from this model.");
@@ -114,38 +477,105 @@ class ChatCompletions {
             { role: "assistant", content: message.content },
           ].slice(-8);
           this.done(message.content);
+          if (spoken && this.synthesize)
+            this.synthesize(message.content, turn.signal).catch(() => {});
           return;
         }
+        const calls = message.tool_calls;
         if (
-          message.tool_calls.length !== 1 ||
-          !message.tool_calls[0]?.id ||
-          message.tool_calls[0].function?.name !== tool.name
+          (!this.constructor.retryValidation && calls.length !== 1) ||
+          !calls.every((c) => c?.id && c.function?.name === tool.name)
         )
           throw Error("Unsupported tool request.");
-        const call = message.tool_calls[0];
-        const result = await this.act(
-          validate(JSON.parse(call.function.arguments).steps),
-        );
-        if (turn.signal.aborted) return;
+        const toolReplies = [];
+        let roundHadAction = false;
+        for (const call of calls) {
+          let steps;
+          try {
+            const parsed = JSON.parse(call.function.arguments || "{}");
+            steps = validate(
+              this.normalizeSteps
+                ? this.normalizeSteps(parsed.steps)
+                : parsed.steps,
+            );
+          } catch (err) {
+            if (!this.constructor.retryValidation || ++retries > 2) throw err;
+            this.trace?.("⚠️ 参数修正重试：" + err.message);
+            toolReplies.push({
+              role: "tool",
+              tool_call_id: call.id,
+              content:
+                "Invalid desktop step (" +
+                err.message +
+                "). Every step needs valid action; open/type/press/label require a non-empty string field 'text'; scroll requires integer 'dy'; coordinates x,y must be 0..1000. Fix the arguments and try again.",
+            });
+            continue;
+          }
+          const pureWait = steps.every((s) => s.action === "wait");
+          if (pureWait) {
+            const backoff =
+              waitBackoff[Math.min(consecutiveWaits, waitBackoff.length - 1)];
+            consecutiveWaits++;
+            steps = steps.map((s) => ({
+              ...s,
+              seconds: Math.min(15, Math.max(Number(s.seconds) || 0, backoff)),
+            }));
+          } else {
+            roundHadAction = true;
+            consecutiveWaits = 0;
+          }
+          const result = await this.act(steps);
+          if (turn.signal.aborted) return;
+          toolReplies.push({
+            role: "tool",
+            tool_call_id: call.id,
+            content: result || "Executed",
+          });
+        }
+        if (roundHadAction) actionRounds++;
+        else waitRounds++;
         content.pop();
-        messages.push(message, {
-          role: "tool",
-          tool_call_id: call.id,
-          content: result || "Executed",
-        });
+        messages.push(message, ...toolReplies);
       }
-      throw Error("Paused after 20 steps.");
+      this.history = [
+        ...this.history,
+        { role: "user", content: text || "Previous spoken request" },
+        {
+          role: "assistant",
+          content:
+            "任务已执行多步但尚未彻底完成，等待用户说「继续」后接着处理。",
+        },
+      ].slice(-8);
+      throw Error("已连续执行多步，已暂停。如需继续请直接说「继续」。");
     } catch (e) {
       if (!turn.signal.aborted) this.fail(e.message);
+    } finally {
+      if (this.turn === turn) {
+        this.running = false;
+        this.currentGoal = "";
+        if (!turn.signal.aborted && !this.closed && this.taskQueue.length)
+          setTimeout(() => this.runNextQueued(), 0);
+      }
     }
   }
   interrupt() {
+    this.clearDraft();
+    this.taskQueue = [];
     this.turn?.abort();
+    this.probe?.abort();
+    this.running = false;
+    this.currentGoal = "";
     this.speech.reset();
     this.cancel();
   }
   close() {
+    this.closed = true;
+    this.clearDraft();
+    this.taskQueue = [];
     this.turn?.abort();
+    this.probe?.abort();
+    this.running = false;
+    this.currentGoal = "";
     this.speech.reset();
     this.history = [];
   }

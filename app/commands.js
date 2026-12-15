@@ -16,6 +16,53 @@ const programs = {
   slack: ["Slack", "slack:"],
   textedit: ["TextEdit", "notepad.exe"],
   notepad: ["TextEdit", "notepad.exe"],
+  wechat: ["WeChat", "WeChat.exe"],
+  lark: ["Lark", "Lark.exe"],
+  telegram: ["Telegram", "Telegram.exe"],
+  chatgpt: ["ChatGPT", "ChatGPT.exe"],
+  cursor: ["Cursor", "Cursor.exe"],
+  antigravity: ["Antigravity", "Antigravity.exe"],
+  xcode: ["Xcode", "Xcode"],
+  doubao: ["Doubao", "Doubao.exe"],
+  doubaobrowser: ["豆包浏览器", "DoubaoBrowser.exe"],
+  neteasemusic: ["NeteaseMusic", "cloudmusic.exe"],
+  terminal: ["Terminal", "wt.exe"],
+  steam: ["Steam", "steam.exe"],
+  sourcetree: ["SourceTree", "SourceTree.exe"],
+};
+const zhApps = {
+  微信: "wechat",
+  飞书: "lark",
+  电报: "telegram",
+  telegram: "telegram",
+  chatgpt: "chatgpt",
+  cursor: "cursor",
+  antigravity: "antigravity",
+  xcode: "xcode",
+  豆包: "doubao",
+  豆包浏览器: "doubaobrowser",
+  网易云: "neteasemusic",
+  网易云音乐: "neteasemusic",
+  音乐: "music",
+  终端: "terminal",
+  设置: "settings",
+  系统设置: "settings",
+  备忘录: "notes",
+  访达: "files",
+  文件: "files",
+  日历: "calendar",
+  邮件: "mail",
+  谷歌浏览器: "chrome",
+  chrome: "chrome",
+  safari: "browser",
+  steam: "steam",
+  sourcetree: "sourcetree",
+  下载: "downloads",
+  桌面: "desktop",
+  文稿: "documents",
+  图片: "pictures",
+  影片: "videos",
+  视频: "videos",
 };
 const appNames = [...Object.keys(programs), ...folders];
 
@@ -26,7 +73,7 @@ function spoken(input) {
     .replace(/[.!?]+$/, "")
     .trim()
     .replace(/\s+/g, " ")
-    .replace(/^(?:hey opensky,? |opensky,? )/, "")
+    .replace(/^(?:hey (?:ruyi|opensky),? |(?:ruyi|opensky),? )/, "")
     .replace(/^(?:can you |could you )/, "")
     .replace(/^please,? /, "")
     .replace(/,? please$/, "");
@@ -47,6 +94,13 @@ function local(input, language, platform = process.platform) {
       (!open[2] && Object.hasOwn(programs, open[1])))
   )
     return { action: "open", text: open[1] };
+  if (!language || language === "auto" || language.startsWith("zh")) {
+    const zhOpen = /^打开\s*([^\s。.!！?？]+?)(?:文件夹)?[。.!！?？]*$/.exec(
+      text,
+    );
+    if (zhOpen && Object.hasOwn(zhApps, zhOpen[1]))
+      return { action: "open", text: zhApps[zhOpen[1]] };
+  }
   const step = shortcut(text, platform);
   if (step) return step;
   // Keep punctuation keys (press primary+.) intact.
@@ -164,6 +218,12 @@ function validate(steps) {
       (!Number.isInteger(s.seconds) || s.seconds < 1 || s.seconds > 15)
     )
       throw Error("Record 1–15 seconds");
+    if (
+      a === "wait" &&
+      s.seconds != null &&
+      (!Number.isFinite(s.seconds) || s.seconds <= 0 || s.seconds > 15)
+    )
+      throw Error("Wait 0.1–15 seconds");
     if (
       ["move", "label", "line", "box", "copy_region"].includes(a) ||
       x != null ||

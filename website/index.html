@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ruyi (如意) — Your Desktop, As You Wish</title>
+    <meta
+      name="description"
+      content="Control your macOS, Windows, or Linux desktop by voice or text. Includes a 10-minute DeepSeek free trial, smart multi-task voice orchestration, live step trace, and full Bring-Your-Own-Key support."
+    />
+    <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="bgGlow"></div>
+
+    <header class="navWrap">
+      <nav class="nav container">
+        <a class="brand" href="#top">
+          <img src="assets/icon.svg" alt="Ruyi logo" width="32" height="32" />
+          <span class="brandName">Ruyi</span>
+          <span class="brandSub">如意</span>
+        </a>
+        <div class="navLinks">
+          <a href="#features" data-i18n="nav.features">Features</a>
+          <a href="#orchestration" data-i18n="nav.voice">Smart Voice</a>
+          <a href="#models" data-i18n="nav.models">Models</a>
+          <a href="#download" data-i18n="nav.download">Download</a>
+          <button type="button" class="linkBtn" id="openLicenseNav" data-i18n="nav.license">
+            Open Source
+          </button>
+        </div>
+        <div class="navActions">
+          <button type="button" class="langBtn" id="langToggle" aria-label="Switch language">
+            中文
+          </button>
+          <a class="btn primary sm" href="#download" data-i18n="nav.cta">Download Free</a>
+        </div>
+      </nav>
+    </header>
+
+    <main id="top">
+      <!-- HERO -->
+      <section class="hero container">
+        <div class="pill">
+          <span class="pillDot"></span>
+          <span data-i18n="hero.badge">
+            10-Minute Free DeepSeek Trial Included · Or Bring Your Own Key / Codex
+          </span>
+        </div>
+        <h1 data-i18n="hero.title">Your desktop, as you wish.</h1>
+        <p class="heroLead" data-i18n="hero.subtitle">
+          Ruyi (如意) is a voice-and-vision desktop assistant for macOS, Windows, and Linux.
+          Speak naturally to click, scroll, type, and work across apps — with live step-by-step
+          visibility and zero accidental interruptions.
+        </p>
+        <div class="heroButtons">
+          <a class="btn primary lg" id="primaryDownloadBtn" href="#download">
+            <span id="primaryDownloadText" data-i18n="hero.download">Download Ruyi</span>
+          </a>
+          <a class="btn ghost lg" href="#download" data-i18n="hero.allPlatforms">
+            All Platforms &amp; Trial Info
+          </a>
+        </div>
+        <p class="heroMeta" data-i18n="hero.meta">
+          macOS (Apple Silicon &amp; Intel) · Windows x64 · Linux · Local Keychain Encryption
+        </p>
+
+        <!-- INTERACTIVE PRODUCT DEMO -->
+        <div class="demoStage">
+          <div class="demoTabs" role="tablist">
+            <button type="button" class="demoTab active" data-demo="merge" data-i18n="demo.tabMerge">
+              Smart Merge
+            </button>
+            <button type="button" class="demoTab" data-demo="queue" data-i18n="demo.tabQueue">
+              Task Queue
+            </button>
+            <button type="button" class="demoTab" data-demo="conflict" data-i18n="demo.tabConflict">
+              Conflict Switch
+            </button>
+            <button type="button" class="demoTab" data-demo="history" data-i18n="demo.tabHistory">
+              Trace &amp; History
+            </button>
+          </div>
+
+          <div class="barMock">
+            <div class="barTop">
+              <img src="assets/icon.svg" alt="" width="30" height="30" />
+              <div class="barInput" id="demoInput">Ask Ruyi to do something…</div>
+              <span class="barIconBtn" title="History">🕒</span>
+              <span class="barIconBtn" title="Settings">⚙</span>
+              <span class="barMicBtn">
+                <span class="wave"><i></i><i></i><i></i><i></i></span>
+              </span>
+            </div>
+            <div class="barDraft" id="demoDraft">
+              <span class="draftTag" data-i18n="demo.draftTag">Voice Draft</span>
+              <span id="demoDraftText"></span>
+            </div>
+            <div class="barAnswer" id="demoAnswer"></div>
+            <ol class="barTrace" id="demoTrace"></ol>
+            <div class="barFoot">
+              <span class="footDot"></span>
+              <span id="demoModel">Ruyi Free Trial · deepseek-flash · 09:42 left</span>
+              <span class="footState" id="demoState">Working</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- FEATURES -->
+      <section class="section container" id="features">
+        <div class="sectionHead">
+          <span class="eyebrow" data-i18n="features.eyebrow">WHY RUYI</span>
+          <h2 data-i18n="features.title">Built for real desktop workflows</h2>
+          <p data-i18n="features.subtitle">
+            Fast, transparent, and calm — designed so AI assists without ever fighting you for control.
+          </p>
+        </div>
+
+        <div class="featureGrid">
+          <article class="card">
+            <div class="cardIcon">⚡</div>
+            <h3 data-i18n="features.f1Title">10-Minute Instant DeepSeek Trial</h3>
+            <p data-i18n="features.f1Desc">
+              Start controlling your screen by voice or text seconds after installing. When your 10-minute
+              trial ends, seamlessly switch to your own DeepSeek key, ChatGPT Codex, Gemini, OpenRouter,
+              or local Ollama.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="cardIcon">🎙</div>
+            <h3 data-i18n="features.f2Title">Natural Long-Sentence Voice</h3>
+            <p data-i18n="features.f2Desc">
+              No more getting cut off mid-sentence. Pause naturally while speaking — Ruyi stitches clauses
+              into a live draft and fires after a crisp 1-second silence or when you say “Go”.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="cardIcon">🧠</div>
+            <h3 data-i18n="features.f3Title">Merge, Queue, or Switch Automatically</h3>
+            <p data-i18n="features.f3Desc">
+              Speak while Ruyi is already working: related follow-ups merge into the active task,
+              independent requests queue neatly behind it, conflicting orders switch cleanly, and room
+              noise is ignored.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="cardIcon">👁</div>
+            <h3 data-i18n="features.f4Title">Live Step Trace &amp; Command History</h3>
+            <p data-i18n="features.f4Desc">
+              See every click coordinate, scroll, keystroke, and app launch in real time. Browse up to 50
+              saved commands with full step logs and one-click replay.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="cardIcon">🛑</div>
+            <h3 data-i18n="features.f5Title">No Accidental Pauses · Instant Stop</h3>
+            <p data-i18n="features.f5Desc">
+              Touching your trackpad won’t randomly abort a task. You stay in command: press Ctrl + C,
+              Esc, click Stop, or say “Stop” to halt immediately.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="cardIcon">🔒</div>
+            <h3 data-i18n="features.f6Title">Private &amp; Cross-Platform Native</h3>
+            <p data-i18n="features.f6Desc">
+              Your API keys stay encrypted in your OS Keychain. Offline local commands execute in milliseconds,
+              and native builds run smoothly on Apple Silicon, Intel Mac, Windows, and Linux.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <!-- SMART VOICE ORCHESTRATION -->
+      <section class="section container" id="orchestration">
+        <div class="splitCard">
+          <div class="splitText">
+            <span class="eyebrow" data-i18n="orch.eyebrow">SMART ORCHESTRATION</span>
+            <h2 data-i18n="orch.title">Talk to your computer like a teammate</h2>
+            <p data-i18n="orch.desc">
+              Traditional voice tools abort on every cough or break long requests into disconnected fragments.
+              Ruyi understands the relationship between what it’s currently doing and what you just said.
+            </p>
+            <ul class="orchList">
+              <li>
+                <span class="tag merge">MERGE</span>
+                <span data-i18n="orch.merge">
+                  “...and summarize the top result” → combines with the active task without repeating completed steps.
+                </span>
+              </li>
+              <li>
+                <span class="tag queue">QUEUE</span>
+                <span data-i18n="orch.queue">
+                  “Check tomorrow’s weather next” → waits patiently and runs right after the current task finishes.
+                </span>
+              </li>
+              <li>
+                <span class="tag conflict">CONFLICT</span>
+                <span data-i18n="orch.conflict">
+                  “Actually open Lark instead” → halts the old action immediately and switches direction.
+                </span>
+              </li>
+              <li>
+                <span class="tag ignore">IGNORE</span>
+                <span data-i18n="orch.ignore">
+                  Ambient chatter or TTS playback → filtered out silently so active tasks never stumble.
+                </span>
+              </li>
+            </ul>
+          </div>
+          <div class="splitVisual">
+            <div class="flowBox">
+              <div class="flowStep">
+                <strong data-i18n="orch.step1Title">1. Speak Naturally</strong>
+                <span data-i18n="orch.step1Desc">1-second pause or say “Go” to execute</span>
+              </div>
+              <div class="flowArrow">↓</div>
+              <div class="flowStep accent">
+                <strong data-i18n="orch.step2Title">2. Context Relation Check</strong>
+                <span data-i18n="orch.step2Desc">DeepSeek Flash evaluates current screen + active goal</span>
+              </div>
+              <div class="flowArrow">↓</div>
+              <div class="flowBranches">
+                <div class="branch">🔗 <span data-i18n="orch.bMerge">Merge</span></div>
+                <div class="branch">📋 <span data-i18n="orch.bQueue">Queue</span></div>
+                <div class="branch">⚡ <span data-i18n="orch.bSwitch">Switch</span></div>
+                <div class="branch">🛑 <span data-i18n="orch.bStop">Stop</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- MODELS -->
+      <section class="section container" id="models">
+        <div class="sectionHead">
+          <span class="eyebrow" data-i18n="models.eyebrow">FLEXIBLE AI ENGINE</span>
+          <h2 data-i18n="models.title">Start with our 10-minute trial. Keep full freedom forever.</h2>
+          <p data-i18n="models.subtitle">
+            No vendor lock-in. Use DeepSeek official vision + voice out of the box, or switch anytime to your
+            favorite cloud API, existing ChatGPT Codex sign-in, or 100% offline local models.
+          </p>
+        </div>
+
+        <div class="modelGrid">
+          <div class="modelCard featured">
+            <span class="modelBadge" data-i18n="models.defaultBadge">Default · 10-Min Free</span>
+            <h3>DeepSeek Flash</h3>
+            <p data-i18n="models.deepseekDesc">
+              Official vision + ASR speech recognition + natural TTS replies. Start with 10 free minutes,
+              then plug in your own DeepSeek API key.
+            </p>
+          </div>
+          <div class="modelCard">
+            <h3>ChatGPT · Codex</h3>
+            <p data-i18n="models.codexDesc">
+              Automatically detects your signed-in ChatGPT desktop / Codex CLI account with zero extra API billing.
+            </p>
+          </div>
+          <div class="modelCard">
+            <h3>Google Gemini Live</h3>
+            <p data-i18n="models.geminiDesc">
+              Real-time streaming audio and live screen updates via Google AI Studio or OpenRouter.
+            </p>
+          </div>
+          <div class="modelCard">
+            <h3>OpenRouter · OpenAI · Vercel</h3>
+            <p data-i18n="models.apiDesc">
+              Connect OpenAI Realtime, OpenRouter vision models, or Vercel AI Gateway with your own keys.
+            </p>
+          </div>
+          <div class="modelCard">
+            <h3>Ollama · Studio · MiniCPM</h3>
+            <p data-i18n="models.localDesc">
+              Run Qwen-VL, MiniCPM Live, and local Whisper completely offline on your own machine.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- DOWNLOAD PAGE SECTION -->
+      <section class="section container" id="download">
+        <div class="sectionHead">
+          <span class="eyebrow" data-i18n="dl.eyebrow">DOWNLOAD RUYI</span>
+          <h2 data-i18n="dl.title">Ready in under a minute</h2>
+          <p data-i18n="dl.subtitle">
+            Choose your desktop platform. Every download includes the 10-minute DeepSeek trial mode and full BYOK support.
+          </p>
+        </div>
+
+        <div class="downloadGrid">
+          <div class="dlCard" data-platform="mac-arm64">
+            <div class="dlHead">
+              <span class="dlOs">macOS</span>
+              <span class="dlArch">Apple Silicon (M1–M4)</span>
+            </div>
+            <p class="dlNote" data-i18n="dl.macArmNote">
+              macOS 14+ · Native ARM64 build with Option + Space global shortcut.
+            </p>
+            <a class="btn primary block dlAction" href="#download-guide" data-file="Ruyi-0.6.3-mac-arm64.dmg">
+              <span data-i18n="dl.macArmBtn">Download for Apple Silicon (.dmg)</span>
+            </a>
+          </div>
+
+          <div class="dlCard" data-platform="mac-x64">
+            <div class="dlHead">
+              <span class="dlOs">macOS</span>
+              <span class="dlArch">Intel (x64)</span>
+            </div>
+            <p class="dlNote" data-i18n="dl.macIntelNote">
+              macOS 14+ · Native Intel x86_64 build with full ChatGPT &amp; DeepSeek integration.
+            </p>
+            <a class="btn primary block dlAction" href="#download-guide" data-file="Ruyi-0.6.3-mac-x64.dmg">
+              <span data-i18n="dl.macIntelBtn">Download for Intel Mac (.dmg)</span>
+            </a>
+          </div>
+
+          <div class="dlCard" data-platform="win-x64">
+            <div class="dlHead">
+              <span class="dlOs">Windows</span>
+              <span class="dlArch">64-bit (x64)</span>
+            </div>
+            <p class="dlNote" data-i18n="dl.winNote">
+              Windows 10 / 11 · One-click installer with Ctrl + Space global bar.
+            </p>
+            <a class="btn ghost block dlAction" href="#download-guide" data-file="Ruyi-0.6.3-win-x64-Setup.exe">
+              <span data-i18n="dl.winBtn">Download for Windows (.exe)</span>
+            </a>
+          </div>
+
+          <div class="dlCard" data-platform="linux-x64">
+            <div class="dlHead">
+              <span class="dlOs">Linux</span>
+              <span class="dlArch">AppImage (x64)</span>
+            </div>
+            <p class="dlNote" data-i18n="dl.linuxNote">
+              X11 &amp; Hyprland · Portable AppImage for desktop Linux setups.
+            </p>
+            <a class="btn ghost block dlAction" href="#download-guide" data-file="Ruyi-0.6.3-linux-x64.AppImage">
+              <span data-i18n="dl.linuxBtn">Download for Linux (.AppImage)</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="quickStart" id="download-guide">
+          <div class="qsItem">
+            <span class="qsNum">1</span>
+            <div>
+              <strong data-i18n="qs.s1Title">Install &amp; Launch Ruyi</strong>
+              <p data-i18n="qs.s1Desc">
+                Open Ruyi and press Option + Space (Mac) or Ctrl + Space (Windows/Linux) anytime.
+              </p>
+            </div>
+          </div>
+          <div class="qsItem">
+            <span class="qsNum">2</span>
+            <div>
+              <strong data-i18n="qs.s2Title">Start 10-Min Free Trial or Connect Your Model</strong>
+              <p data-i18n="qs.s2Desc">
+                Experience DeepSeek vision + voice immediately, or paste your own API key / sign in with Codex.
+              </p>
+            </div>
+          </div>
+          <div class="qsItem">
+            <span class="qsNum">3</span>
+            <div>
+              <strong data-i18n="qs.s3Title">Grant Screen &amp; Accessibility Permissions</strong>
+              <p data-i18n="qs.s3Desc">
+                Approve Screen Recording, Accessibility, and Microphone once — then just speak naturally.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="toast" id="dlToast" hidden></div>
+      </section>
+    </main>
+
+    <footer class="footer container">
+      <div class="footerLeft">
+        <div class="brand">
+          <img src="assets/icon.svg" alt="Ruyi" width="24" height="24" />
+          <strong>Ruyi (如意)</strong>
+        </div>
+        <p class="footerNote" data-i18n="footer.credit">
+          Built with respect upon the open-source Opensky project (MIT License) by Saad Kamal and contributors.
+        </p>
+      </div>
+      <div class="footerLinks">
+        <button type="button" class="linkBtn" id="openLicenseFooter" data-i18n="footer.licenseBtn">
+          MIT License &amp; Notices
+        </button>
+        <a href="#download" data-i18n="nav.download">Download</a>
+      </div>
+    </footer>
+
+    <!-- MIT LICENSE MODAL -->
+    <div class="modalBackdrop" id="licenseModal" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="licenseModalTitle">
+        <div class="modalHead">
+          <h3 id="licenseModalTitle" data-i18n="license.title">
+            Open Source Licenses &amp; Attribution
+          </h3>
+          <button type="button" class="modalClose" id="closeLicenseModal" aria-label="Close">
+            ×
+          </button>
+        </div>
+        <p class="modalIntro" data-i18n="license.intro">
+          Ruyi (如意) is built upon the open-source Opensky project under the MIT License. The full
+          original copyright notice and license text are preserved below and shipped inside every Ruyi installer.
+        </p>
+        <pre class="licensePre">MIT License
+
+Copyright (c) 2026 Saad Kamal and Opensky contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Additional Runtime Libraries:
+• Electron (MIT) · koffi (MIT) · ws (MIT) · electron-updater (MIT)
+• @tesseract.js-data/eng (MIT) · tesseract-wasm (BSD-2-Clause)</pre>
+      </div>
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+</html>

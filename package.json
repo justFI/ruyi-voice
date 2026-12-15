@@ -1,9 +1,9 @@
 {
   "name": "opensky",
-  "productName": "Opensky",
+  "productName": "Ruyi",
   "version": "0.6.3",
   "private": true,
-  "description": "Control your desktop by voice or text",
+  "description": "Ruyi (如意) — Control your desktop by voice or text, as you wish",
   "author": "Saad Kamal and Opensky contributors",
   "main": "app/main.js",
   "scripts": {
@@ -26,7 +26,7 @@
     "costs": "node scripts/costs.js"
   },
   "build": {
-    "appId": "app.opensky.desktop",
+    "appId": "com.ruyi.desktop",
     "files": [
       "app/**",
       "assets/**",
@@ -52,7 +52,7 @@
         "\\.(pak|bin|dat|car|asar|icns)$"
       ],
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Opensky listens while voice control is active."
+        "NSMicrophoneUsageDescription": "Ruyi listens while voice control is active."
       },
       "files": [
         "app/**",
@@ -96,9 +96,10 @@
         "assets/icon.png"
       ]
     },
-    "artifactName": "Opensky-${version}-${os}-${arch}.${ext}",
+    "artifactName": "Ruyi-${version}-${os}-${arch}.${ext}",
     "extraResources": [
-      "LICENSE"
+      "LICENSE",
+      "THIRD_PARTY_LICENSES.md"
     ],
     "compression": "normal",
     "toolsets": {

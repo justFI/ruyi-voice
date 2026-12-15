@@ -6,6 +6,7 @@ const names = {
   openrouter: "OpenRouter",
   routerlive: "OpenRouter",
   gemini: "Google Gemini",
+  deepseek: "DeepSeek",
 };
 const slots = {
   api: "secret",
@@ -13,6 +14,7 @@ const slots = {
   openrouter: "routerSecret",
   routerlive: "routerSecret",
   gemini: "geminiSecret",
+  deepseek: "deepseekSecret",
 };
 const variables = {
   api: "OPENAI_API_KEY",
@@ -20,6 +22,7 @@ const variables = {
   openrouter: "OPENROUTER_API_KEY",
   routerlive: "OPENROUTER_API_KEY",
   gemini: "GEMINI_API_KEY",
+  deepseek: "DEEPSEEK_API_KEY",
 };
 const liveModels = {
   gemini: ["gemini-4-live", "gemini-3.8-live"],
@@ -31,6 +34,8 @@ const defaults = {
   openrouter: "google/gemini-4-neon",
   gemini: liveModels.gemini[0],
   routerlive: liveModels.routerlive[0],
+  trial: "deepseek-flash",
+  deepseek: "deepseek-flash",
   ollama: "qwen3-vl:2b-instruct",
   studio: "",
   minicpm: "MiniCPM-o 4.5",
@@ -39,7 +44,7 @@ const defaults = {
 
 // Keep an explicit choice, including a subscription or local model, across launches.
 function availableKey(config, env = process.env) {
-  return ["gemini", "api", "openrouter", "vercel"].find(
+  return ["gemini", "api", "openrouter", "vercel", "deepseek"].find(
     (id) => env[variables[id]] || config[slots[id]],
   );
 }
@@ -100,6 +105,9 @@ function saveConfig(config, prefs, storage, env = process.env) {
     preferences: prefs.preferences.slice(0, 3000),
     onboarded: true,
     autoListen: !!prefs.autoListen,
+    ...(typeof prefs.trialUrl === "string"
+      ? { trialUrl: prefs.trialUrl.trim().slice(0, 300) }
+      : {}),
   };
   if (slots[id]) {
     const slot = slots[id];
@@ -110,13 +118,13 @@ function saveConfig(config, prefs, storage, env = process.env) {
         throw Error("Choose Vercel AI Gateway for this key.");
       if (id === "vercel" && /^(sk-|AIza|AQ\.|vcp_)/.test(key))
         throw Error("Use a Vercel AI Gateway API key.");
-      if (id === "api" && key.startsWith("sk-or-"))
+      if ((id === "api" || id === "deepseek") && key.startsWith("sk-or-"))
         throw Error("Choose OpenRouter for this key.");
       if (slot === "routerSecret" && !key.startsWith("sk-or-"))
         throw Error("Use an OpenRouter key beginning with sk-or-.");
       if (id === "gemini" && key.startsWith("sk-"))
         throw Error("Use a Gemini API key from Google AI Studio.");
-      if (id === "api" && /^(AIza|AQ\.)/.test(key))
+      if ((id === "api" || id === "deepseek") && /^(AIza|AQ\.)/.test(key))
         throw Error("Choose Gemini Live · Google for this key.");
       if (
         !storage.isEncryptionAvailable() ||

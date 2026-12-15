@@ -6,7 +6,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; media-src 'self' blob:; style-src 'self' 'unsafe-inline'"
     />
-    <title>Opensky</title>
+    <title>Ruyi</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
@@ -15,16 +15,27 @@
         <img
           src="../assets/icon.svg"
           width="32"
-          alt="Opensky"
-          title="Drag to move Opensky"
+          alt="Ruyi"
+          title="Drag to move Ruyi"
         />
         <input
           id="prompt"
           dir="auto"
-          placeholder="Ask Opensky to do something…"
+          placeholder="Ask Ruyi to do something…"
           autocomplete="off"
           aria-label="Command"
         />
+        <button
+          type="button"
+          id="historyBtn"
+          title="过往指令"
+          aria-label="过往指令"
+        >
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7v5l3 2" />
+          </svg>
+        </button>
         <button type="button" id="gear" title="Settings" aria-label="Settings">
           <svg viewBox="0 0 24 24">
             <path d="M4 7h7m4 0h5M4 17h3m4 0h9" />
@@ -53,9 +64,30 @@
           ><span class="waves"><i></i><i></i><i></i><i></i><i></i></span>
         </button>
       </form>
+      <div id="draft" hidden aria-live="polite">
+        <span class="draftTag">语音草稿</span>
+        <span id="draftText" dir="auto"></span>
+      </div>
       <section id="response" hidden>
         <div role="status" id="answer" dir="auto"></div>
         <button id="dismiss" title="Dismiss">×</button>
+      </section>
+      <ol id="trace" hidden aria-label="Execution steps"></ol>
+      <section id="historyPanel" hidden aria-label="Command history">
+        <div class="row historyHeader">
+          <strong>过往指令</strong>
+          <div class="historyActions">
+            <button type="button" id="clearHistoryBtn">清空</button>
+            <button
+              type="button"
+              id="closeHistoryBtn"
+              aria-label="Close history"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+        <div id="historyList"></div>
       </section>
       <div id="identity" hidden>
         <span id="dot"></span><span id="activeModel"></span
@@ -65,8 +97,8 @@
         <header>
           <img src="../assets/icon.svg" width="36" alt="" />
           <div>
-            <strong id="title">Welcome to Opensky</strong
-            ><small id="subtitle">Set up your desktop assistant</small>
+            <strong id="title">Welcome to Ruyi</strong
+            ><small id="subtitle">Your desktop, as you wish</small>
           </div>
           <button type="button" id="back" aria-label="Close settings">×</button>
         </header>
@@ -78,6 +110,8 @@
         <section id="connectionPage">
           <label for="provider">Provider</label>
           <select id="provider">
+            <option value="trial">Ruyi Free Trial · DeepSeek (10 min)</option>
+            <option value="deepseek">DeepSeek API (Own Key)</option>
             <option value="chatgpt">ChatGPT subscription · Codex</option>
             <option value="gemini">Gemini Live · Google AI Studio</option>
             <option value="routerlive">Gemini Live · OpenRouter</option>
@@ -90,6 +124,22 @@
               <option value="minicpm">MiniCPM Live · Experimental</option>
             </optgroup>
           </select>
+          <div id="trialPanel" hidden>
+            <div class="row">
+              <span id="trialState" role="status"></span>
+              <button type="button" id="switchOwnKey">Use own key →</button>
+            </div>
+            <label for="trialUrl"
+              >Free Trial Relay URL (Cloudflare Worker)</label
+            >
+            <input
+              id="trialUrl"
+              type="url"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="https://ruyi-trial.<your-subdomain>.workers.dev"
+            />
+          </div>
           <div id="localPanel" hidden>
             <div class="row">
               <span id="localState" role="status"></span>
@@ -182,7 +232,7 @@
         </section>
         <section id="optionsPage" hidden>
           <div class="row">
-            <label>Show Opensky</label><kbd id="shortcut"></kbd>
+            <label>Show Ruyi</label><kbd id="shortcut"></kbd>
           </div>
           <label class="row" for="pointerMode">
             Pointer tolerance
@@ -198,8 +248,10 @@
           </p>
           <div class="permission">
             <div>
-              <strong id="appVersion">Opensky</strong>
-              <p id="updateStatus" aria-live="polite">Updates from GitHub</p>
+              <strong id="appVersion">Ruyi</strong>
+              <p id="updateStatus" aria-live="polite">
+                Ruyi (如意) Desktop Assistant
+              </p>
             </div>
             <button type="button" id="checkUpdates">Check for Updates</button>
           </div>
@@ -228,8 +280,17 @@
             <p>
               Try “open calculator”, “scroll down”, “press primary+a”, “type
               Hello”, “label Look here”, “screenshot” or “record 3”. Drag the
-              logo to move the bar. Press Esc twice to stop and hide.
+              logo to move the bar. Press Ctrl+C or Esc to stop immediately.
             </p>
+          </details>
+          <details id="aboutLicenses">
+            <summary>About Ruyi & Open Source Licenses (MIT)</summary>
+            <p>
+              Ruyi (如意) is built with gratitude upon the open-source
+              <strong>Opensky</strong> project (MIT License) by Saad Kamal and
+              contributors.
+            </p>
+            <pre id="licenseText">Loading license notices…</pre>
           </details>
         </section>
         <p role="alert" hidden id="setupError"></p>

@@ -23,6 +23,26 @@
         box-shadow: 0 0 0 2px #fff9;
         background: #46a9ff18;
       }
+      .ripple {
+        width: 34px;
+        height: 34px;
+        margin: -17px 0 0 -17px;
+        border-radius: 50%;
+        border: 3px solid #2578ff;
+        background: #2578ff2e;
+        box-shadow: 0 0 12px #2578ff66;
+        animation: tap 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      }
+      @keyframes tap {
+        from {
+          transform: scale(0.35);
+          opacity: 0.95;
+        }
+        to {
+          transform: scale(1.65);
+          opacity: 0;
+        }
+      }
     </style>
   </head>
   <body>
