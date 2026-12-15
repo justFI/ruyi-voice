@@ -13,7 +13,7 @@
     "dist": "electron-builder",
     "smoke": "node scripts/start.js scripts/smoke.js",
     "check": "prettier --check app scripts test package.json && node --test",
-    "dist:linux": "electron-builder --linux AppImage --x64 --publish never --config.appImage.artifactName='Opensky-${version}-linux-x64.${ext}' && electron-builder --linux tar.gz --x64 --publish never",
+    "dist:linux": "electron-builder --linux AppImage tar.gz --x64 --publish never",
     "test:chatgpt": "node scripts/start.js scripts/check-chatgpt.js",
     "test:gemini": "node scripts/check-gemini.js",
     "test:local": "node scripts/start.js scripts/check-local.js",
@@ -35,7 +35,7 @@
     "npmRebuild": false,
     "publish": {
       "provider": "generic",
-      "url": "https://github.com/saadkamal/opensky/releases/latest/download/",
+      "url": "https://github.com/justFI/ruyi-voice/releases/latest/download/",
       "publisherName": [
         "Monstar Lab Pte Ltd"
       ]
@@ -109,7 +109,7 @@
       "oneClick": true,
       "perMachine": false,
       "packElevateHelper": false,
-      "artifactName": "Opensky-${version}-win-${arch}-Setup.exe"
+      "artifactName": "Ruyi-${version}-win-${arch}-Setup.exe"
     }
   },
   "devDependencies": {
@@ -130,11 +130,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/saadkamal/opensky.git"
+    "url": "git+https://github.com/justFI/ruyi-voice.git"
   },
-  "homepage": "https://github.com/saadkamal/opensky",
+  "homepage": "https://github.com/justFI/ruyi-voice",
   "bugs": {
-    "url": "https://github.com/saadkamal/opensky/issues"
+    "url": "https://github.com/justFI/ruyi-voice/issues"
   },
   "engines": {
     "node": ">=22.13.0"

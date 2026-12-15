@@ -375,20 +375,6 @@ for (const tab of document.querySelectorAll(".demoTab")) {
   };
 }
 
-for (const btn of document.querySelectorAll(".dlAction")) {
-  btn.onclick = (e) => {
-    e.preventDefault();
-    const file = btn.dataset.file;
-    const toast = document.getElementById("dlToast");
-    toast.hidden = false;
-    toast.textContent =
-      lang === "zh"
-        ? `当前为本地预览版：发布到 GitHub Releases 后，此按钮将直接下载 ${file}。本机已直接安装好可运行版本。`
-        : `Local preview mode: once published to your GitHub Releases, this button downloads ${file} directly.`;
-    toast.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  };
-}
-
 const modal = document.getElementById("licenseModal");
 const openModal = () => (modal.hidden = false);
 const closeModal = () => (modal.hidden = true);

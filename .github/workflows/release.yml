@@ -1,0 +1,79 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. v0.6.3
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build · ${{ matrix.name }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+            command: npx electron-builder --mac dmg zip --x64 --arm64 --publish never
+          - name: Windows
+            os: windows-latest
+            command: npx electron-builder --win nsis zip --x64 --publish never
+          - name: Linux
+            os: ubuntu-22.04
+            command: npx electron-builder --linux AppImage tar.gz --x64 --publish never
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install both macOS native FFI builds
+        if: runner.os == 'macOS'
+        run: npm install --no-save --package-lock=false @koromix/koffi-darwin-x64@3.5.0 @koromix/koffi-darwin-arm64@3.5.0
+      - name: Build installers
+        shell: bash
+        run: ${{ matrix.command }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-${{ matrix.name }}
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            dist/Ruyi-*
+            dist/latest*.yml
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+      - name: Checksums and release assets
+        run: |
+          cd release
+          sha256sum Ruyi-* > SHA256SUMS
+          ls -lh
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Ruyi ${TAG#v}" --generate-notes
+          gh release upload "$TAG" release/* --clobber

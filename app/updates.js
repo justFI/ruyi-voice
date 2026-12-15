@@ -1,4 +1,4 @@
-const repository = "saadkamal/opensky";
+const repository = "justFI/ruyi-voice";
 const github = "https://github.com/" + repository + "/releases";
 const catalog =
   "https://api.github.com/repos/" + repository + "/releases?per_page=30";
@@ -43,7 +43,7 @@ function findUpdate(releases, current, platform, arch) {
       ],
     }[platform];
     if (!target) continue;
-    const prefix = "Opensky-" + version + "-";
+    const prefix = "Ruyi-" + version + "-";
     const file = prefix + target[0];
     const manual =
       platform === "linux"
