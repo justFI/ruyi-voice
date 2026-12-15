@@ -133,7 +133,7 @@ class LocalVision {
               role: "system",
               content:
                 instructions +
-                ' Reply with JSON only, {"answer":"short final answer","steps":[]} or {"answer":"","steps":[{"action":"scroll","dy":600}]}. ' +
+                ' Reply with JSON only, {"answer":"one short sentence, at most a short paragraph","steps":[]} or {"answer":"","steps":[{"action":"scroll","dy":600}]}. ' +
                 (studio
                   ? "Follow this schema: " + JSON.stringify(format)
                   : "") +
