@@ -48,6 +48,7 @@ const {
   codexModels,
   liveModels,
   defaults,
+  preferencesText,
 } = require("./providers");
 const { Updates } = require("./updates");
 const { permissions, requestMicrophone } = require("./permissions");
@@ -268,7 +269,7 @@ function settings() {
     credentials: credentials(config),
     language: languageCode(config.language),
     languages: languageCatalog(),
-    preferences: config.preferences || "",
+    preferences: preferencesText(config),
     slow: !!config.slow,
     pointerMode: pointerMode(config.pointerMode),
     speed: config.speed || "",
@@ -782,7 +783,10 @@ function connect() {
     selected: (model) => ui("model", model),
     audioEnabled: !!config.routerAudio,
     language: languageCode(config.language),
-    preferences: [languageInstructions(config.language), config.preferences]
+    preferences: [
+      languageInstructions(config.language),
+      preferencesText(config),
+    ]
       .filter(Boolean)
       .join("\n"),
     cancel,

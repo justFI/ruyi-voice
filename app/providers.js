@@ -1,4 +1,11 @@
 const { languageCode } = require("./languages");
+const DEFAULT_PREFERENCES =
+  "你是我的个人 AI 助手。每次回复尽量简短：一般只说一句或一小段话，直接给结论，不要长篇大论、不要列清单、不要复述屏幕内容或执行过程。只有我明确要求详细说明时才展开。";
+function preferencesText(config = {}) {
+  const text =
+    typeof config.preferences === "string" ? config.preferences.trim() : "";
+  return text || DEFAULT_PREFERENCES;
+}
 const { localModel, studioId } = require("./local-services");
 const names = {
   api: "OpenAI",
@@ -185,4 +192,6 @@ module.exports = {
   routerModels,
   liveModels,
   defaults,
+  DEFAULT_PREFERENCES,
+  preferencesText,
 };
