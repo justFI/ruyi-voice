@@ -3,7 +3,7 @@
   "productName": "Ruyi",
   "version": "0.6.3",
   "private": true,
-  "description": "Ruyi (如意) — Control your desktop by voice or text, as you wish",
+  "description": "Ruyi - Control your desktop by voice or text, as you wish",
   "author": "Saad Kamal and Opensky contributors",
   "main": "app/main.js",
   "scripts": {
