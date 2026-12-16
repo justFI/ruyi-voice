@@ -5,6 +5,7 @@ const ChatCompletions = require("./chat-completions");
 const { fetchCustomModels, normalizeCustomUrl } = require("./custom");
 const {
   DeepSeek,
+  classifyBusySpeechWithModel,
   transcribeWithDeepSeek,
   synthesizeWithDeepSeek,
 } = require("./deepseek");
@@ -132,6 +133,17 @@ class Magpie extends ChatCompletions {
   }
   parseDraftSegment(heard, hasDraft) {
     return DeepSeek.prototype.parseDraftSegment.call(this, heard, hasDraft);
+  }
+  async classifyBusySpeech(heard, goal, signal) {
+    return classifyBusySpeechWithModel({
+      request: this.request,
+      endpoint: this.endpoint,
+      key: "",
+      model: this.model,
+      heard,
+      goal,
+      signal,
+    });
   }
 
   async voiceReady() {

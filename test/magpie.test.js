@@ -232,3 +232,99 @@ test("saveConfig persists magpie provider without requiring an API key", () => {
   assert.equal(saved.magpieUrl, "http://127.0.0.1:3425/v1");
   assert.equal(saved.models.magpie, "cursor/gemini-4-hydrogen@300k");
 });
+
+test("Magpie classifies busy follow-up speech via gateway and queues new commands", async () => {
+  const { dir, file } = tempProvidersFile({
+    providers: [{ id: "deepseek", key: "sk-magpie-ds-key" }],
+  });
+  const seen = [];
+  const traces = [];
+
+  try {
+    const client = new Magpie(
+      "",
+      {
+        model: "cursor/gemini-4-hydrogen@300k",
+        magpieUrl: "http://127.0.0.1:3425/v1",
+        magpieProvidersFile: file,
+        getDeepSeekKey: () => "",
+        preferences: "",
+        language: "zh-Hans",
+        arm() {},
+        cancel() {},
+        status() {},
+        trace: (t) => traces.push(t),
+        frame: async () => "data:image/jpeg;base64,ZmFrZQ==",
+        act: async () => "Executed",
+        done() {},
+        error() {},
+      },
+      async (url, init) => {
+        seen.push({
+          url,
+          headers: init.headers,
+          body: init.body instanceof FormData ? null : JSON.parse(init.body),
+        });
+        if (url === "https://api.deepseek.com/v1/tools/asr") {
+          return new Response(
+            JSON.stringify({ text: "啊，帮我总结前10条消息" }),
+            { status: 200 },
+          );
+        }
+        if (url === "http://127.0.0.1:3425/v1/chat/completions") {
+          return new Response(
+            JSON.stringify({
+              choices: [{ message: { role: "assistant", content: "QUEUE" } }],
+            }),
+            { status: 200 },
+          );
+        }
+        throw Error("Unexpected URL: " + url);
+      },
+    );
+
+    client.running = true;
+    client.currentGoal = "在 Chrome 里打开 Twitter";
+    await client.handleBusyAudio("data:audio/wav;base64,UklGRg==");
+
+    assert.deepEqual(client.taskQueue, ["啊，帮我总结前10条消息"]);
+    assert.ok(
+      traces.some((t) => t.includes("已加入排队（第 1 项）")),
+      "should queue the follow-up command",
+    );
+    const classifyReq = seen.find(
+      (s) => s.url === "http://127.0.0.1:3425/v1/chat/completions",
+    );
+    assert.ok(classifyReq);
+    assert.equal(classifyReq.headers.Authorization, undefined);
+    assert.equal(classifyReq.body.model, "cursor/gemini-4-hydrogen@300k");
+    assert.equal(classifyReq.body.thinking, undefined);
+
+    assert.equal(
+      await client.classifyBusySpeech(
+        "停下动作",
+        "在 Chrome 里打开 Twitter",
+        new AbortController().signal,
+      ),
+      "STOP",
+    );
+    assert.equal(
+      await client.classifyBusySpeech(
+        "然后往下滚动",
+        "在 Chrome 里打开 Twitter",
+        new AbortController().signal,
+      ),
+      "MERGE",
+    );
+    assert.equal(
+      await client.classifyBusySpeech(
+        "嗯",
+        "在 Chrome 里打开 Twitter",
+        new AbortController().signal,
+      ),
+      "IGNORE",
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

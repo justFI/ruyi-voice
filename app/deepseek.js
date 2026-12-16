@@ -182,60 +182,16 @@ class DeepSeek extends ChatCompletions {
     };
   }
   async classifyBusySpeech(heard, goal, signal) {
-    const clean = heard.trim();
-    if (!clean || clean.length <= 1 || ignorePattern.test(clean))
-      return "IGNORE";
-    if (stopPattern.test(clean)) return "STOP";
-    if (conflictPattern.test(clean)) return "CONFLICT";
-    if (goal && mergePattern.test(clean)) return "MERGE";
-    if (!goal) return "CONFLICT";
-    try {
-      const res = await this.request(DeepSeek.endpoint, {
-        method: "POST",
-        redirect: "error",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
-        headers: {
-          Authorization: "Bearer " + this.key,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: this.model || "deepseek-flash",
-          thinking: { type: "disabled" },
-          max_tokens: 16,
-          messages: [
-            {
-              role: "system",
-              content:
-                "你是桌面助手的多任务上下文关联判断器。只输出一个大写英文单词：STOP、MERGE、QUEUE、CONFLICT 或 IGNORE。",
-            },
-            {
-              role: "user",
-              content:
-                `当前正在执行的桌面任务：「${goal}」\n` +
-                `麦克风刚刚听到一句话：「${clean}」\n` +
-                "判断这句话与当前任务的关系：\n" +
-                "- STOP：明确要求停止、暂停或取消当前动作\n" +
-                "- MERGE：与当前任务直接关联，是对当前任务的续说、补充细节或紧接着的下一步操作，应合并为同一条任务执行\n" +
-                "- QUEUE：是一条新的、独立的可执行电脑指令，与当前任务无直接关联且不冲突，应排在当前任务后面顺次执行\n" +
-                "- CONFLICT：与当前任务直接冲突、否定前一条指令，或要求改做另一件替代任务（需先停止前一条）\n" +
-                "- IGNORE：环境音、旁人说话、自言自语、语气词或非电脑指令的闲聊\n" +
-                "只回复 STOP、MERGE、QUEUE、CONFLICT 或 IGNORE。",
-            },
-          ],
-        }),
-      });
-      if (!res.ok) return "IGNORE";
-      const verdict = (await res.json()).choices?.[0]?.message?.content
-        ?.trim()
-        .toUpperCase();
-      if (verdict?.includes("STOP")) return "STOP";
-      if (verdict?.includes("MERGE")) return "MERGE";
-      if (verdict?.includes("QUEUE")) return "QUEUE";
-      if (verdict?.includes("CONFLICT")) return "CONFLICT";
-      return "IGNORE";
-    } catch {
-      return "IGNORE";
-    }
+    return classifyBusySpeechWithModel({
+      request: this.request,
+      endpoint: DeepSeek.endpoint,
+      key: this.key,
+      model: this.model || "deepseek-flash",
+      extraBody: { thinking: { type: "disabled" } },
+      heard,
+      goal,
+      signal,
+    });
   }
   normalizeSteps(steps) {
     if (!Array.isArray(steps)) return steps;
@@ -303,9 +259,76 @@ class DeepSeek extends ChatCompletions {
     );
   }
 }
+async function classifyBusySpeechWithModel({
+  request,
+  endpoint,
+  key = "",
+  model,
+  extraBody = {},
+  heard,
+  goal,
+  signal,
+}) {
+  const clean = heard.trim();
+  if (!clean || clean.length <= 1 || ignorePattern.test(clean)) return "IGNORE";
+  if (stopPattern.test(clean)) return "STOP";
+  if (conflictPattern.test(clean)) return "CONFLICT";
+  if (goal && mergePattern.test(clean)) return "MERGE";
+  if (!goal) return "CONFLICT";
+  try {
+    const res = await request(endpoint, {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+      headers: {
+        ...(key ? { Authorization: "Bearer " + key } : {}),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 16,
+        ...extraBody,
+        messages: [
+          {
+            role: "system",
+            content:
+              "你是桌面助手的多任务上下文关联判断器。只输出一个大写英文单词：STOP、MERGE、QUEUE、CONFLICT 或 IGNORE。",
+          },
+          {
+            role: "user",
+            content:
+              `当前正在执行的桌面任务：「${goal}」\n` +
+              `麦克风刚刚听到一句话：「${clean}」\n` +
+              "判断这句话与当前任务的关系：\n" +
+              "- STOP：明确要求停止、暂停或取消当前动作\n" +
+              "- MERGE：与当前任务直接关联，是对当前任务的续说、补充细节或紧接着的下一步操作，应合并为同一条任务执行\n" +
+              "- QUEUE：是一条新的、独立的可执行电脑指令，与当前任务无直接关联且不冲突，应排在当前任务后面顺次执行\n" +
+              "- CONFLICT：与当前任务直接冲突、否定前一条指令，或要求改做另一件替代任务（需先停止前一条）\n" +
+              "- IGNORE：纯环境音、旁人说话、自言自语、纯语气词或非电脑指令的闲聊\n" +
+              "注意：如果句子开头带有「啊，」「嗯，」「呃，」等语气词但后面是明确的操作、总结、查看或电脑指令（如「啊，帮我总结前10条消息」），仍属于可执行指令（通常判为 QUEUE 或 MERGE），不要判为 IGNORE。\n" +
+              "只回复 STOP、MERGE、QUEUE、CONFLICT 或 IGNORE。",
+          },
+        ],
+      }),
+    });
+    if (!res.ok) return "IGNORE";
+    const verdict = (await res.json()).choices?.[0]?.message?.content
+      ?.trim()
+      .toUpperCase();
+    if (verdict?.includes("STOP")) return "STOP";
+    if (verdict?.includes("MERGE")) return "MERGE";
+    if (verdict?.includes("QUEUE")) return "QUEUE";
+    if (verdict?.includes("CONFLICT")) return "CONFLICT";
+    return "IGNORE";
+  } catch {
+    return "IGNORE";
+  }
+}
+
 module.exports = {
   DeepSeek,
   deepseekModels,
+  classifyBusySpeechWithModel,
   transcribeWithDeepSeek,
   synthesizeWithDeepSeek,
 };
