@@ -76,6 +76,45 @@ npm run dist        # 构建当前平台安装包
 
 不经过模型即可执行的常用指令：`打开浏览器`、`向下滚动`、`向上滚动`、`open calculator`、`click`、`type Hello`、`press primary+a`、`label 看这里`、`record 3` 等。更多说明见 [docs/commands.md](docs/commands.md)（部分文档仍沿用 Opensky 原始内容）。
 
+## MCP 外部调用（Alma 等 Agent 接入）
+
+Ruyi 启动后会在本地 `127.0.0.1` 暴露一个带随机 Bearer Token 认证的控制通道（发现信息保存在 `~/.ruyi/control.json`，权限 `0600`），并通过标准 MCP（stdio）入口 `app/mcp.js` 供外部 Agent 调用桌面操控能力。
+
+### 暴露的 MCP 工具
+
+- `ruyi_execute`：发送一条自然语言指令（中文/英文，如 `打开浏览器`、`点击右上角设置`），走与语音/文字指令栏相同的执行管线，等待任务完成后返回最终结果（`Outcome`）与步骤追踪（`Trace`）。
+- `ruyi_status`：查看 Ruyi 是否在运行、当前是否忙碌、所选模型/连接方式（不返回任何密钥）及最近执行记录。
+- `ruyi_stop`：立即停止当前正在执行的任务或语音会话。
+
+### 在 Alma 中配置 `mcp.json`
+
+先启动 Ruyi 桌面应用（`npm start` 或直接打开 `Ruyi.app`），然后在 Alma 的 `mcp.json` 中添加：
+
+```json
+{
+  "mcpServers": {
+    "ruyi": {
+      "command": "node",
+      "args": ["/path/to/ruyi-voice/app/mcp.js"]
+    }
+  }
+}
+```
+
+也可以在仓库目录中通过 `npm run mcp` 直接启动 MCP stdio 服务进行测试（若 Ruyi 未运行，调用工具会返回明确的启动提示）。
+
+### 手工验证步骤
+
+1. 启动 Ruyi：`npm start`（确认 `~/.ruyi/control.json` 已生成）。
+2. 在另一个终端通过 stdio 发送 MCP 请求验证：
+   ```sh
+   printf '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ruyi_status","arguments":{}}}\n' | npm run --silent mcp
+   ```
+3. 发起一条本地指令测试：
+   ```sh
+   printf '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ruyi_execute","arguments":{"command":"向下滚动"}}}\n' | npm run --silent mcp
+   ```
+
 ## 目录结构
 
 ```text

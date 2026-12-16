@@ -60,7 +60,13 @@ const {
   alignWindowsPointer,
 } = require("./input-guard");
 const { mapNormalizedPoint, displayForCapture } = require("./coordinates");
+const {
+  createControlServer,
+  defaultControlFilePath,
+} = require("./control-server");
 let visibility;
+let controlServer = null;
+const taskWaiters = new Map();
 const provider = () => config.provider || availableKey(config) || "trial";
 let auth;
 async function account(login) {
@@ -145,7 +151,10 @@ function saveHistory() {
   } catch {}
 }
 function startHistory(source, command) {
-  if (!command?.trim()) return;
+  if (!command?.trim()) return null;
+  if (activeHistory) {
+    finishHistory("stopped", "Interrupted");
+  }
   const entry = {
     id: Date.now() + "-" + Math.random().toString(36).slice(2, 6),
     at: Date.now(),
@@ -160,14 +169,21 @@ function startHistory(source, command) {
   activeHistory = entry;
   saveHistory();
   ui("historyUpdated", historyList);
+  return entry;
 }
 function finishHistory(finalStatus, outcome) {
   if (!activeHistory) return;
   activeHistory.status = finalStatus;
   if (outcome) activeHistory.outcome = outcome;
+  const finished = activeHistory;
   activeHistory = null;
   saveHistory();
   ui("historyUpdated", historyList);
+  const settle = taskWaiters.get(finished.id);
+  if (settle) {
+    taskWaiters.delete(finished.id);
+    settle(finished);
+  }
 }
 const trace = (text) => {
   if (activeHistory && text) {
@@ -983,17 +999,18 @@ ipcMain.on("warm", () => {
     if (/Codex CLI/.test(e.message)) ui("reconnect");
   }
 });
-ipcMain.on("command", async (_, input) => {
-  if (!input.trim()) return;
+async function runCommand(input, { source = "text", onStart } = {}) {
+  if (!input?.trim()) return null;
   const step = shortcuts.match(input, config.language);
   if (!step && !configured()) {
-    ui("setup", input);
-    return;
+    if (source === "text") ui("setup", input);
+    return null;
   }
   if (live) live.interrupt();
   else cancel();
   traceClear();
-  startHistory("text", input);
+  const entry = startHistory(source, input);
+  onStart?.(entry);
   trace("⌨ 指令：「" + input.trim() + "」");
   watchEscape();
   watchCtrlC();
@@ -1003,12 +1020,12 @@ ipcMain.on("command", async (_, input) => {
   ui("busy", true);
   try {
     await release();
-    if (token !== epoch) return;
+    if (token !== epoch) return entry;
 
     if (step) {
       if (!["label", "open", "record", "copy_region"].includes(step.action))
         await delay(35);
-      if (token !== epoch) return;
+      if (token !== epoch) return entry;
       const result = await act([step], true);
       if (token === epoch) {
         shortcuts.completed(step);
@@ -1021,6 +1038,98 @@ ipcMain.on("command", async (_, input) => {
   } catch (e) {
     if (token === epoch) stop(e.message);
   }
+  return entry;
+}
+function executeExternalCommand(
+  command,
+  { timeoutMs = 120000, interrupt = false } = {},
+) {
+  if ((busy || voice) && !interrupt) {
+    return Promise.resolve({
+      ok: false,
+      httpStatus: 409,
+      status: "busy",
+      error:
+        "Ruyi is currently busy with another task. Try again or call ruyi_stop first.",
+    });
+  }
+  const step = shortcuts.match(command, config.language);
+  if (!step && !configured()) {
+    return Promise.resolve({
+      ok: false,
+      httpStatus: 400,
+      status: "error",
+      error:
+        "Ruyi is not configured. Open Ruyi Settings -> Connection and choose a provider (e.g. Ruyi Free Trial or DeepSeek) first.",
+    });
+  }
+  const startedAt = Date.now();
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer = null;
+    let entryId = null;
+
+    const done = (payload) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (entryId) taskWaiters.delete(entryId);
+      resolve(payload);
+    };
+
+    runCommand(command, {
+      source: "mcp",
+      onStart: (entry) => {
+        entryId = entry.id;
+        taskWaiters.set(entry.id, (finished) => {
+          done({
+            ok: finished.status === "done",
+            httpStatus:
+              finished.status === "done"
+                ? 200
+                : finished.status === "stopped"
+                  ? 200
+                  : 500,
+            id: finished.id,
+            status: finished.status,
+            command: finished.command,
+            outcome: finished.outcome,
+            steps: [...finished.steps],
+            durationMs: Date.now() - startedAt,
+          });
+        });
+        timer = setTimeout(() => {
+          const steps = [...entry.steps];
+          if (entryId) taskWaiters.delete(entryId);
+          stop("任务超时");
+          done({
+            ok: false,
+            httpStatus: 504,
+            id: entry.id,
+            status: "timeout",
+            command: entry.command,
+            error: `Task timed out after ${timeoutMs}ms`,
+            steps,
+            durationMs: Date.now() - startedAt,
+          });
+        }, timeoutMs);
+        timer.unref?.();
+      },
+    }).catch((e) => {
+      done({
+        ok: false,
+        httpStatus: 500,
+        status: "error",
+        command,
+        error: e?.message || "Execution failed",
+        steps: [],
+        durationMs: Date.now() - startedAt,
+      });
+    });
+  });
+}
+ipcMain.on("command", (_, input) => {
+  void runCommand(input, { source: "text" });
 });
 function windowFor(file, options) {
   const win = new BrowserWindow({
@@ -1153,6 +1262,48 @@ else
     );
     tray.on("click", show);
     updates.schedule(config.automaticUpdates);
+    controlServer = createControlServer({
+      controlFile: defaultControlFilePath(app.getPath("userData")),
+      getStatus: () => ({
+        running: true,
+        pid: process.pid,
+        busy,
+        voice,
+        configured: configured(),
+        provider: provider(),
+        model: modelSettings(config)[provider()] || null,
+        language: languageCode(config.language),
+        activeTask: activeHistory
+          ? {
+              id: activeHistory.id,
+              source: activeHistory.source,
+              command: activeHistory.command,
+              status: activeHistory.status,
+              steps: [...activeHistory.steps],
+              startedAt: activeHistory.at,
+            }
+          : null,
+        historyCount: historyList.length,
+        recentHistory: historyList.slice(0, 5).map((h) => ({
+          id: h.id,
+          at: h.at,
+          source: h.source,
+          command: h.command,
+          status: h.status,
+          outcome: h.outcome,
+          stepsCount: Array.isArray(h.steps) ? h.steps.length : 0,
+        })),
+      }),
+      executeCommand: executeExternalCommand,
+      stopCommand: () => {
+        const wasActive = Boolean(busy || voice || activeHistory);
+        stop("已停止（外部请求）");
+        return { stopped: true, wasActive };
+      },
+    });
+    controlServer.start().catch((e) => {
+      console.warn("Could not start local control server:", e.message);
+    });
     app.on("activate", show);
     app.on("second-instance", (_, argv) => {
       if (argv.includes("--stop")) {
@@ -1180,6 +1331,7 @@ else
     });
   });
 app.on("will-quit", () => {
+  controlServer?.close();
   live?.close();
   auth?.close();
   globalShortcut.unregisterAll();
