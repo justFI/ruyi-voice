@@ -407,6 +407,8 @@ class ChatCompletions {
       let actionRounds = 0;
       let waitRounds = 0;
       let consecutiveWaits = 0;
+      let lastClickKey = "";
+      let repeatClickCount = 0;
       const maxActionRounds = this.constructor.maxActionRounds ?? 60;
       const maxWaitRounds = this.constructor.maxWaitRounds ?? 60;
       const waitBackoff = [0.5, 1.5, 3, 5];
@@ -418,54 +420,85 @@ class ChatCompletions {
         this.arm();
         this.status("Looking…");
         this.trace?.(i ? "👀 重新查看屏幕" : "👀 查看屏幕");
-        const url = await this.frame();
+        const [url, frontApp] = await Promise.all([
+          this.frame(),
+          this.activeApp ? this.activeApp().catch(() => "") : "",
+        ]);
         if (turn.signal.aborted) return;
         const content = [
           i
-            ? { type: "text", text: "Updated screen after your actions." }
+            ? {
+                type: "text",
+                text: frontApp
+                  ? `Updated screen after your actions. Active frontmost app: ${frontApp}`
+                  : "Updated screen after your actions.",
+              }
             : prompt,
+          ...(i === 0 && frontApp
+            ? [{ type: "text", text: `Active frontmost app: ${frontApp}` }]
+            : []),
           { type: "image_url", image_url: { url } },
         ];
         messages.push({ role: "user", content });
         this.status("Thinking…");
         const startedAt = Date.now();
-        const res = await this.request(endpoint, {
-          method: "POST",
-          redirect: "error",
-          signal: AbortSignal.any([turn.signal, AbortSignal.timeout(90000)]),
-          headers: {
-            Authorization: "Bearer " + this.key,
-            "Content-Type": "application/json",
-            ...this.constructor.headers,
-          },
-          body: JSON.stringify({
-            model: this.model,
-            messages,
-            tools: [
-              {
-                type: "function",
-                function: {
-                  name: tool.name,
-                  description: tool.description,
-                  parameters: tool.parameters,
+        let message;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const baseOptions = this.options?.() || {};
+          const requestOptions =
+            attempt > 0 && baseOptions.thinking
+              ? { ...baseOptions, thinking: { type: "disabled" } }
+              : baseOptions;
+          const res = await this.request(endpoint, {
+            method: "POST",
+            redirect: "error",
+            signal: AbortSignal.any([turn.signal, AbortSignal.timeout(90000)]),
+            headers: {
+              Authorization: "Bearer " + this.key,
+              "Content-Type": "application/json",
+              ...this.constructor.headers,
+            },
+            body: JSON.stringify({
+              model: this.model,
+              messages,
+              tools: [
+                {
+                  type: "function",
+                  function: {
+                    name: tool.name,
+                    description: tool.description,
+                    parameters: tool.parameters,
+                  },
                 },
-              },
-            ],
-            ...this.options?.(),
-          }),
-        });
-        if (!res.ok)
-          throw Error(
-            {
-              401: "Check your " + label + " API key.",
-              402: label + " needs more credits.",
-              429: label + " rate limit reached. Try again shortly.",
-            }[res.status] ||
-              label + " returned " + res.status + ". Check model availability.",
-          );
-        const message = (await res.json()).choices?.[0]?.message;
-        if (turn.signal.aborted) return;
-        if (!message) throw Error("No response from " + label + ".");
+              ],
+              ...requestOptions,
+            }),
+          });
+          if (!res.ok)
+            throw Error(
+              {
+                401: "Check your " + label + " API key.",
+                402: label + " needs more credits.",
+                429: label + " rate limit reached. Try again shortly.",
+              }[res.status] ||
+                label +
+                  " returned " +
+                  res.status +
+                  ". Check model availability.",
+            );
+          message = (await res.json()).choices?.[0]?.message;
+          if (turn.signal.aborted) return;
+          if (!message) throw Error("No response from " + label + ".");
+          if (
+            message.tool_calls?.length ||
+            (typeof message.content === "string" && message.content.trim())
+          ) {
+            break;
+          }
+          if (attempt < 2) {
+            this.trace?.(`⚠️ 模型返回空响应，正在重试 (${attempt + 1}/2)…`);
+          }
+        }
         const secs = ((Date.now() - startedAt) / 1000).toFixed(2);
         this.trace?.(`⚡ ${label} 响应 · ${secs}s`);
         if (!message.tool_calls?.length) {
@@ -507,7 +540,7 @@ class ChatCompletions {
               content:
                 "Invalid desktop step (" +
                 err.message +
-                "). Every step needs valid action; open/type/press/label require a non-empty string field 'text'; scroll requires integer 'dy'; coordinates x,y must be 0..1000. Fix the arguments and try again.",
+                "). Every step needs valid action; open/quit/type/press/label require a non-empty string field 'text'; scroll requires integer 'dy'; coordinates x,y must be 0..1000. Fix the arguments and try again.",
             });
             continue;
           }
@@ -524,12 +557,41 @@ class ChatCompletions {
             roundHadAction = true;
             consecutiveWaits = 0;
           }
+          let repeatHint = "";
+          const clickStep =
+            steps.length === 1 &&
+            ["click", "double_click", "right_click"].includes(
+              steps[0].action,
+            ) &&
+            steps[0].x != null &&
+            steps[0].y != null
+              ? steps[0]
+              : null;
+          if (clickStep) {
+            const key = `${clickStep.action}:${Math.round(clickStep.x / 15)}:${Math.round(clickStep.y / 15)}`;
+            if (key === lastClickKey) repeatClickCount++;
+            else {
+              lastClickKey = key;
+              repeatClickCount = 0;
+            }
+            if (repeatClickCount >= 4) {
+              throw Error(
+                "检测到连续多次重复点击同一位置仍无进展，已自动停止以避免死循环。",
+              );
+            }
+            if (repeatClickCount >= 2) {
+              repeatHint = `\n[提示：你已连续 ${repeatClickCount + 1} 次点击 (${Math.round(clickStep.x)}, ${Math.round(clickStep.y)}) 附近。若界面无变化，请勿继续重复点击同一位置，改用快捷键（如 enter/escape/primary+q）、open/quit 动作或其他目标。]`;
+            }
+          } else if (!pureWait) {
+            lastClickKey = "";
+            repeatClickCount = 0;
+          }
           const result = await this.act(steps);
           if (turn.signal.aborted) return;
           toolReplies.push({
             role: "tool",
             tool_call_id: call.id,
-            content: result || "Executed",
+            content: (result || "Executed") + repeatHint,
           });
         }
         if (roundHadAction) actionRounds++;

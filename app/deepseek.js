@@ -65,7 +65,7 @@ class DeepSeek extends ChatCompletions {
   static endpoint = base + "/chat/completions";
   static transcribeStatus = "Transcribing with DeepSeek…";
   static extraInstructions =
-    "Voice transcripts may contain Chinese/English homophone errors (e.g. 「立不立」≈「哔哩哔哩/B站」, 「绘画」≈「会话」). Always ground ambiguous words against visible app names, browser tabs, window titles, and on-screen text first. Coordinates (0,0) start at the very top-left of the full screen including the macOS menu bar, and (1000,1000) is the bottom-right including the Dock; aim at the exact visual center of the target button/tab/row (account for the top menu bar height so you do not click above the target). For routine UI actions (closing a tab or window, clicking, scrolling, searching, switching apps), act directly via desktop tool without asking unnecessary confirmation when a clear matching target is visible on screen. Only ask confirmation for irreversible actions (sending messages/emails, purchasing, permanently deleting files). Keep replies concise (1 short sentence).";
+    "Voice transcripts may contain Chinese/English homophone errors (e.g. 「立不立」≈「哔哩哔哩/B站」, 「绘画」≈「会话」). Always ground ambiguous words against visible app names, browser tabs, window titles, and on-screen text first. Coordinates (0,0) start at the very top-left of the full screen including the macOS menu bar, and (1000,1000) is the bottom-right including the Dock; aim at the exact visual center of the target button/tab/row (account for the top menu bar height so you do not click above the target). To switch to or focus a known app, use the 'open' action directly instead of Spotlight (Cmd+Space) or blind clicking; to close/quit a known app, use the 'quit' action directly. Never call copy_region to inspect or zoom in on the screen (it only copies to the user's clipboard and never returns an image). For routine UI actions (closing a tab or window, clicking, scrolling, searching, switching apps), act directly via desktop tool without asking unnecessary confirmation when a clear matching target is visible on screen. Only ask confirmation for irreversible actions (sending messages/emails, purchasing, permanently deleting files). Keep replies concise (1 short sentence).";
   static retryValidation = true;
   static guardBusySpeech = true;
   static draftShortcutMs = 300;
@@ -186,7 +186,7 @@ class DeepSeek extends ChatCompletions {
       if (!raw || typeof raw !== "object") return raw;
       const step = { ...raw };
       if (
-        ["open", "type", "press", "label"].includes(step.action) &&
+        ["open", "quit", "type", "press", "label"].includes(step.action) &&
         (typeof step.text !== "string" || !step.text)
       ) {
         const fallback = [
@@ -201,7 +201,10 @@ class DeepSeek extends ChatCompletions {
         ].find((v) => typeof v === "string" && v.trim());
         if (fallback) step.text = fallback;
       }
-      if (step.action === "open" && typeof step.text === "string") {
+      if (
+        (step.action === "open" || step.action === "quit") &&
+        typeof step.text === "string"
+      ) {
         const key = step.text.trim().toLowerCase();
         step.text = openAliases[key] || openAliases[step.text.trim()] || key;
       }

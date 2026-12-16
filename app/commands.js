@@ -78,6 +78,29 @@ function spoken(input) {
     .replace(/^please,? /, "")
     .replace(/,? please$/, "");
 }
+function resolveAppKey(raw, language) {
+  if (typeof raw !== "string") return null;
+  let candidate = raw
+    .trim()
+    .replace(/\s*[（(][^）)]*[）)]\s*$/g, "")
+    .replace(/(?:客户端应用|客户端|应用程序|应用|程序)\s*$/g, "")
+    .replace(/\s+(?:desktop\s+)?(?:app|application|client)\s*$/i, "")
+    .trim();
+  if (!candidate) return null;
+  const lower = candidate.toLowerCase();
+  if (Object.hasOwn(programs, lower)) return lower;
+  if (
+    (!language || language === "auto" || language.startsWith("zh")) &&
+    Object.hasOwn(zhApps, lower) &&
+    Object.hasOwn(programs, zhApps[lower])
+  ) {
+    return zhApps[lower];
+  }
+  const byDisplay = Object.keys(programs).find(
+    (k) => programs[k][0].toLowerCase() === lower,
+  );
+  return byDisplay || null;
+}
 function local(input, language, platform = process.platform) {
   const literal = /^(type|label) ([\s\S]+)$/i.exec(input.trim());
   if (literal)
@@ -94,12 +117,25 @@ function local(input, language, platform = process.platform) {
       (!open[2] && Object.hasOwn(programs, open[1])))
   )
     return { action: "open", text: open[1] };
+  const enQuit = /^(?:close|quit|exit)\s+(?:the\s+)?(.+?)$/.exec(text);
+  if (enQuit) {
+    const appKey = resolveAppKey(enQuit[1], language);
+    if (appKey) return { action: "quit", text: appKey };
+  }
   if (!language || language === "auto" || language.startsWith("zh")) {
     const zhOpen = /^打开\s*([^\s。.!！?？]+?)(?:文件夹)?[。.!！?？]*$/.exec(
       text,
     );
     if (zhOpen && Object.hasOwn(zhApps, zhOpen[1]))
       return { action: "open", text: zhApps[zhOpen[1]] };
+    const zhQuit =
+      /^(?:请|帮我|麻烦)?(?:关闭|关掉|退出)(?:一下)?\s*(.+?)[。.!！?？]*$/.exec(
+        input.trim(),
+      );
+    if (zhQuit) {
+      const appKey = resolveAppKey(zhQuit[1], language);
+      if (appKey) return { action: "quit", text: appKey };
+    }
   }
   const step = shortcut(text, platform);
   if (step) return step;
@@ -141,6 +177,7 @@ class LocalCommands {
 }
 const actions = [
   "open",
+  "quit",
   "move",
   "click",
   "double_click",
@@ -160,7 +197,7 @@ const maxSteps = 8;
 const tool = {
   type: "function",
   name: "desktop",
-  description: `Perform 1–${maxSteps} ordered actions per call, including waits. All positions and dimensions use 0 to 1000 on each axis. Inspect the new screen before the next batch.`,
+  description: `Perform 1–${maxSteps} ordered actions per call, including waits. All positions and dimensions use 0 to 1000 on each axis. Inspect the new screen before the next batch. Note: copy_region only copies a region to the user's clipboard and NEVER sends an image back to you—never use copy_region to zoom in or read text. Use 'open' or 'quit' directly for known apps.`,
   parameters: {
     type: "object",
     required: ["steps"],
@@ -205,11 +242,13 @@ function validate(steps) {
     if (!s || !actions.includes(s.action)) throw Error("Unsupported action");
     const { action: a, x, y, w, h } = s;
     if (
-      ["open", "type", "press", "label"].includes(a) &&
+      ["open", "quit", "type", "press", "label"].includes(a) &&
       (typeof s.text !== "string" || !s.text || s.text.length > 5000)
     )
       throw Error("Invalid text");
     if (a === "open" && !appNames.includes(s.text))
+      throw Error("Unsupported app");
+    if (a === "quit" && !Object.hasOwn(programs, s.text))
       throw Error("Unsupported app");
     if (a === "scroll" && (!Number.isInteger(s.dy) || Math.abs(s.dy) > 3000))
       throw Error("Invalid scroll amount");

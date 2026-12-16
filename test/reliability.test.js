@@ -1,0 +1,186 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+
+const { local, validate } = require("../app/commands");
+const { DeepSeek } = require("../app/deepseek");
+
+test("local fast path matches quit/close app commands in Chinese and English", () => {
+  assert.deepEqual(local("关闭 Antigravity 客户端应用（agy）", "zh-CN"), {
+    action: "quit",
+    text: "antigravity",
+  });
+  assert.deepEqual(local("退出微信", "zh-CN"), {
+    action: "quit",
+    text: "wechat",
+  });
+  assert.deepEqual(local("关掉谷歌浏览器客户端", "zh-CN"), {
+    action: "quit",
+    text: "chrome",
+  });
+  assert.deepEqual(local("close chrome", "en"), {
+    action: "quit",
+    text: "chrome",
+  });
+  assert.deepEqual(local("quit the cursor app", "en"), {
+    action: "quit",
+    text: "cursor",
+  });
+  assert.equal(local("关闭这个弹窗", "zh-CN"), undefined);
+  assert.deepEqual(validate([{ action: "quit", text: "antigravity" }]), [
+    { action: "quit", text: "antigravity" },
+  ]);
+  assert.throws(
+    () => validate([{ action: "quit", text: "desktop" }]),
+    /Unsupported app/,
+  );
+});
+
+test("DeepSeek retries empty model responses and disables thinking on retry", async () => {
+  const bodies = [];
+  const answers = [];
+  const errors = [];
+  let calls = 0;
+
+  const client = new DeepSeek(
+    "sk-test",
+    {
+      model: "deepseek-flash",
+      preferences: "",
+      language: "zh-Hans",
+      arm() {},
+      cancel() {},
+      frame: async () => "data:image/jpeg;base64,ZmFrZQ==",
+      activeApp: async () => "Antigravity",
+      act: async () => "Executed",
+      done: (msg) => answers.push(msg),
+      error: (msg) => errors.push(msg),
+      status: () => {},
+      trace: () => {},
+    },
+    async (_, init) => {
+      calls++;
+      bodies.push(JSON.parse(init.body));
+      if (calls < 3) {
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { role: "assistant", content: "" } }],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "已完成。" } }],
+        }),
+        { status: 200 },
+      );
+    },
+  );
+
+  await client.ask("帮我检查屏幕");
+  assert.equal(calls, 3);
+  assert.deepEqual(answers, ["已完成。"]);
+  assert.deepEqual(errors, []);
+  assert.equal(bodies[0].thinking.type, "enabled");
+  assert.equal(bodies[1].thinking.type, "disabled");
+  assert.equal(bodies[2].thinking.type, "disabled");
+  assert.match(
+    JSON.stringify(bodies[0].messages),
+    /Active frontmost app: Antigravity/,
+  );
+});
+
+test("DeepSeek fails after 3 consecutive empty responses", async () => {
+  const errors = [];
+  let calls = 0;
+
+  const client = new DeepSeek(
+    "sk-test",
+    {
+      model: "deepseek-flash",
+      preferences: "",
+      language: "zh-Hans",
+      arm() {},
+      cancel() {},
+      frame: async () => "data:image/jpeg;base64,ZmFrZQ==",
+      act: async () => "Executed",
+      done: () => {},
+      error: (msg) => errors.push(msg),
+      status: () => {},
+      trace: () => {},
+    },
+    async () => {
+      calls++;
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "   " } }],
+        }),
+        { status: 200 },
+      );
+    },
+  );
+
+  await client.ask("帮我点一下");
+  assert.equal(calls, 3);
+  assert.deepEqual(errors, ["No answer from this model."]);
+});
+
+test("DeepSeek warns on repeated clicks and aborts on 5th consecutive click", async () => {
+  const errors = [];
+  const toolFeedbacks = [];
+  let round = 0;
+
+  const client = new DeepSeek(
+    "sk-test",
+    {
+      model: "deepseek-flash",
+      preferences: "",
+      language: "zh-Hans",
+      arm() {},
+      cancel() {},
+      frame: async () => "data:image/jpeg;base64,ZmFrZQ==",
+      act: async () => "Executed",
+      done: () => {},
+      error: (msg) => errors.push(msg),
+      status: () => {},
+      trace: () => {},
+    },
+    async (_, init) => {
+      round++;
+      const parsed = JSON.parse(init.body);
+      const lastTool = [...parsed.messages]
+        .reverse()
+        .find((m) => m.role === "tool");
+      if (lastTool) toolFeedbacks.push(lastTool.content);
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                tool_calls: [
+                  {
+                    id: "call_" + round,
+                    type: "function",
+                    function: {
+                      name: "desktop",
+                      arguments: JSON.stringify({
+                        steps: [{ action: "click", x: 782, y: 502 }],
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    },
+  );
+
+  await client.ask("点这里");
+  assert.equal(round, 5);
+  assert.match(toolFeedbacks[2], /请勿继续重复点击同一位置/);
+  assert.match(errors[0], /重复点击同一位置/);
+});

@@ -201,6 +201,8 @@ function formatStep(s) {
   switch (s.action) {
     case "open":
       return "🚀 打开应用：" + s.text;
+    case "quit":
+      return "🛑 退出应用：" + s.text;
     case "click":
       return "🖱 点击" + (pos || "当前位置");
     case "double_click":
@@ -550,6 +552,51 @@ function mark(s) {
     overlay.webContents.send("clear");
   }, 7000);
 }
+async function frontmostApp() {
+  if (!mac) return "";
+  try {
+    const exec = promisify(execFile);
+    const { stdout: front } = await exec("/usr/bin/lsappinfo", ["front"], {
+      timeout: 400,
+    });
+    const asn = front.trim();
+    if (!asn) return "";
+    const { stdout: info } = await exec(
+      "/usr/bin/lsappinfo",
+      ["info", "-only", "name", asn],
+      { timeout: 400 },
+    );
+    const match = /"([^"]+)"/.exec(info);
+    return match ? match[1] : "";
+  } catch {
+    return "";
+  }
+}
+async function quitProgram(name) {
+  const entry = programs[name];
+  if (!entry) throw Error("Unsupported app: " + name);
+  const target = entry[mac ? 0 : 1];
+  if (mac) {
+    await promisify(execFile)(
+      "/usr/bin/osascript",
+      ["-e", `tell application "${target}" to quit`],
+      { timeout: 5000 },
+    );
+    return "已退出 " + target;
+  }
+  if (process.platform === "win32") {
+    if (!target.endsWith(".exe"))
+      throw Error("Cannot quit " + name + " automatically on Windows.");
+    await promisify(execFile)("taskkill", ["/IM", target], {
+      timeout: 5000,
+    }).catch(() => {});
+    return "已退出 " + target;
+  }
+  await promisify(execFile)("pkill", ["-TERM", "-f", name], {
+    timeout: 5000,
+  }).catch(() => {});
+  return "已退出 " + name;
+}
 async function openProgram(name) {
   if (folders.includes(name)) {
     const error = await shell.openPath(app.getPath(name));
@@ -591,7 +638,7 @@ async function act(steps, localOnly = false) {
     if (token !== epoch) throw Error("Cancelled");
     const pointerInput = a.includes("click") || a === "scroll";
     let observed;
-    if (!["label", "line", "box", "open", "record"].includes(a))
+    if (!["label", "line", "box", "open", "quit", "record"].includes(a))
       observed = await check();
     status(a.replaceAll("_", " ") + "…");
     trace(formatStep(s));
@@ -627,6 +674,11 @@ async function act(steps, localOnly = false) {
     }
     if (a === "open") {
       await openProgram(s.text);
+      if (!localOnly) await delay(220);
+      continue;
+    }
+    if (a === "quit") {
+      result = await quitProgram(s.text);
       if (!localOnly) await delay(220);
       continue;
     }
@@ -808,6 +860,7 @@ function connect() {
     cancel,
     shortcuts,
     act,
+    activeApp: frontmostApp,
     trace,
     traceClear,
     activity,
@@ -1023,7 +1076,11 @@ async function runCommand(input, { source = "text", onStart } = {}) {
     if (token !== epoch) return entry;
 
     if (step) {
-      if (!["label", "open", "record", "copy_region"].includes(step.action))
+      if (
+        !["label", "open", "quit", "record", "copy_region"].includes(
+          step.action,
+        )
+      )
         await delay(35);
       if (token !== epoch) return entry;
       const result = await act([step], true);
