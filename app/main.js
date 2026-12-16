@@ -45,6 +45,12 @@ const {
   fetchCustomModels,
 } = require("./custom");
 const {
+  Magpie,
+  DEFAULT_MAGPIE_URL,
+  fetchMagpieModels,
+  resolveMagpieVoiceKey,
+} = require("./magpie");
+const {
   availableKey,
   modelSettings,
   credentials,
@@ -287,6 +293,7 @@ function settings() {
     fallbackProvider: availableKey(config) || "trial",
     trial: trialStatus(config),
     customUrl: config.customUrl || DEFAULT_CUSTOM_URL,
+    magpieUrl: config.magpieUrl || DEFAULT_MAGPIE_URL,
     defaults,
     models: modelSettings(config),
     liveModels,
@@ -341,6 +348,21 @@ ipcMain.handle("customModels", async (_, { baseUrl, key } = {}) => {
     ),
   ]);
   return { ...modelsResult, speech };
+});
+ipcMain.handle("magpieModels", async (_, baseUrl) => {
+  const voiceReady = Boolean(
+    resolveMagpieVoiceKey({
+      ruyiDeepSeekKey: readKey("deepseek", config, safeStorage) || "",
+    }),
+  );
+  try {
+    const models = await fetchMagpieModels(
+      baseUrl || config.magpieUrl || DEFAULT_MAGPIE_URL,
+    );
+    return { models, voiceReady, error: "" };
+  } catch (e) {
+    return { models: [], voiceReady, error: e.message };
+  }
 });
 const openMicrophone = () =>
   shell.openExternal(
@@ -847,6 +869,7 @@ function connect() {
     vercel: Vercel,
     deepseek: DeepSeek,
     custom: CustomOpenAI,
+    magpie: Magpie,
   }[mode];
   let settled;
   function prepare() {
@@ -860,6 +883,8 @@ function connect() {
     provider: mode,
     model: modelSettings(config)[mode],
     customUrl: config.customUrl || DEFAULT_CUSTOM_URL,
+    magpieUrl: config.magpieUrl || DEFAULT_MAGPIE_URL,
+    getDeepSeekKey: () => readKey("deepseek", config, safeStorage) || "",
     trialEndpoint: trialInfo.endpoint,
     trialDeviceId: trialInfo.deviceId,
     trialToken: config.trialToken || "",
@@ -1036,9 +1061,11 @@ ipcMain.handle("voice", async (_, automatic = false) => {
                 ? "Preparing OpenRouter…"
                 : provider() === "custom"
                   ? "Preparing Custom OpenAI…"
-                  : provider() === "minicpm"
-                    ? "Loading MiniCPM Live…"
-                    : "Checking local Whisper…",
+                  : provider() === "magpie"
+                    ? "Preparing Magpie…"
+                    : provider() === "minicpm"
+                      ? "Loading MiniCPM Live…"
+                      : "Checking local Whisper…",
     );
     await client.voiceReady();
   }

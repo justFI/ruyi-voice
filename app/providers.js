@@ -51,6 +51,7 @@ const defaults = {
   minicpm: "MiniCPM-o 4.5",
   chatgpt: "",
   custom: "cursor/gemini-4-hydrogen@300k",
+  magpie: "cursor/gemini-4-hydrogen@300k",
 };
 
 // Keep an explicit choice, including a subscription or local model, across launches.
@@ -123,7 +124,20 @@ function saveConfig(config, prefs, storage, env = process.env) {
     ...(typeof prefs.customUrl === "string"
       ? { customUrl: prefs.customUrl.trim().replace(/\/+$/, "").slice(0, 300) }
       : {}),
+    ...(typeof prefs.magpieUrl === "string"
+      ? { magpieUrl: prefs.magpieUrl.trim().replace(/\/+$/, "").slice(0, 300) }
+      : {}),
   };
+  if (id === "magpie" && next.magpieUrl) {
+    let validUrl = false;
+    try {
+      const parsed = new URL(next.magpieUrl);
+      validUrl = ["http:", "https:"].includes(parsed.protocol);
+    } catch {}
+    if (!validUrl) {
+      throw Error("Enter a valid Magpie Base URL (http:// or https://).");
+    }
+  }
   if (id === "custom") {
     let validUrl = false;
     if (next.customUrl) {

@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld("sky", {
         "gatewayModels",
         "deepseekModels",
         "customModels",
+        "magpieModels",
         "localModels",
         "localGuide",
         "permissions",

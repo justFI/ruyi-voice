@@ -60,6 +60,63 @@ const trailingClausePattern =
   /(?:然后|接着|并且|或者|顺便|还有|另外|帮我|先把|把|再|打开|搜索|点击|输入|跟他说|让他|叫他|这个|那个|就是|你在|我是|我想|我要|可以|，|,|、)$/;
 const shortCompletePattern = /(?:吗|呢|么|吧|了|呀|啊|\?|？|！|!)$/;
 
+async function transcribeWithDeepSeek(request, key, wav, signal) {
+  const form = new FormData();
+  form.append(
+    "file",
+    new Blob([Buffer.from(wav.split(",")[1], "base64")], {
+      type: "audio/wav",
+    }),
+    "command.wav",
+  );
+  const res = await request(base + "/v1/tools/asr", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + key },
+    body: form,
+    redirect: "error",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+  });
+  if (!res.ok)
+    throw Error(
+      {
+        401: "Check your DeepSeek API key.",
+        402: "DeepSeek needs more credits.",
+        413: "Voice clip is too long for DeepSeek ASR.",
+        429: "DeepSeek ASR rate limit reached. Try again shortly.",
+      }[res.status] ||
+        "DeepSeek speech recognition failed (" + res.status + ").",
+    );
+  const { text } = await res.json();
+  if (typeof text !== "string")
+    throw Error("Missing transcript from DeepSeek.");
+  return text
+    .trim()
+    .replace(/[.!?。！？]+$/u, "")
+    .trim();
+}
+
+async function synthesizeWithDeepSeek(request, key, text, signal, play) {
+  if (!play || !text?.trim()) return;
+  const res = await request(base + "/v1/tools/tts", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + key,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      text: text.slice(0, 1000),
+      voice_id: "stella",
+      format: "wav",
+      filter_markdown: true,
+    }),
+    redirect: "error",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+  });
+  if (!res.ok || signal?.aborted) return;
+  const audio = new Uint8Array(await res.arrayBuffer());
+  if (!signal?.aborted && audio.length) play(audio);
+}
+
 class DeepSeek extends ChatCompletions {
   static label = "DeepSeek";
   static endpoint = base + "/chat/completions";
@@ -231,61 +288,24 @@ class DeepSeek extends ChatCompletions {
     if (!this.key) throw Error("Add your DeepSeek API key in Settings.");
   }
   async transcribe(wav, signal) {
-    const form = new FormData();
-    form.append(
-      "file",
-      new Blob([Buffer.from(wav.split(",")[1], "base64")], {
-        type: "audio/wav",
-      }),
-      "command.wav",
-    );
-    const res = await this.request(base + "/v1/tools/asr", {
-      method: "POST",
-      headers: { Authorization: "Bearer " + this.key },
-      body: form,
-      redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
-    });
-    if (!res.ok)
-      throw Error(
-        {
-          401: "Check your DeepSeek API key.",
-          402: "DeepSeek needs more credits.",
-          413: "Voice clip is too long for DeepSeek ASR.",
-          429: "DeepSeek ASR rate limit reached. Try again shortly.",
-        }[res.status] ||
-          "DeepSeek speech recognition failed (" + res.status + ").",
-      );
-    const { text } = await res.json();
-    if (typeof text !== "string")
-      throw Error("Missing transcript from DeepSeek.");
-    return text
-      .trim()
-      .replace(/[.!?。！？]+$/u, "")
-      .trim();
+    return transcribeWithDeepSeek(this.request, this.key, wav, signal);
   }
   async synthesize(text, signal) {
     if (!this.play || !text?.trim()) return;
     this.lastSpokenReply = text;
     this.lastSpokenAt = Date.now();
-    const res = await this.request(base + "/v1/tools/tts", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer " + this.key,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        text: text.slice(0, 1000),
-        voice_id: "stella",
-        format: "wav",
-        filter_markdown: true,
-      }),
-      redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
-    });
-    if (!res.ok || signal?.aborted) return;
-    const audio = new Uint8Array(await res.arrayBuffer());
-    if (!signal?.aborted && audio.length) this.play(audio);
+    return synthesizeWithDeepSeek(
+      this.request,
+      this.key,
+      text,
+      signal,
+      this.play,
+    );
   }
 }
-module.exports = { DeepSeek, deepseekModels };
+module.exports = {
+  DeepSeek,
+  deepseekModels,
+  transcribeWithDeepSeek,
+  synthesizeWithDeepSeek,
+};

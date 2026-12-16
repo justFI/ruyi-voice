@@ -1,5 +1,6 @@
 const names = {
   trial: "Ruyi Free Trial",
+  magpie: "Magpie",
   chatgpt: "ChatGPT",
   api: "OpenAI",
   gemini: "Google Gemini",
@@ -28,6 +29,8 @@ const descriptions = {
     "OpenRouter bills your API account. Your prompts, screen images and voice clips may go to third-party model providers.",
   deepseek:
     "Uses your official DeepSeek API key. DeepSeek Flash sees your screen, and DeepSeek ASR & TTS handle voice commands and spoken replies.",
+  magpie:
+    "Connects directly to your local Magpie gateway (http://127.0.0.1:3425/v1) with no API key needed for vision/tool models. Voice uses DeepSeek ASR & TTS (auto-detects your DeepSeek key from Ruyi or Magpie).",
   custom:
     "Connect any OpenAI-compatible gateway (e.g. Magpie at http://127.0.0.1:3425/v1). API key is optional. Voice uses local Whisper.",
   ollama:
@@ -39,6 +42,7 @@ const descriptions = {
 };
 const localProviders = ["studio", "minicpm", "ollama"];
 let localSpeech = false;
+let magpieVoiceReady = false;
 let prefs,
   page,
   generation = 0,
@@ -61,6 +65,7 @@ const canSpeak = () =>
     selected() === "api" ||
     selected() === "deepseek" ||
     selected() === "trial" ||
+    (selected() === "magpie" && magpieVoiceReady) ||
     (["ollama", "vercel", "custom"].includes(selected()) && localSpeech));
 
 function loadLanguages() {
@@ -240,6 +245,7 @@ async function loadProvider(login = false, detect = false, refresh = false) {
   $("api").hidden = !cred;
   $("plan").hidden = id !== "chatgpt";
   $("trialPanel").hidden = id !== "trial";
+  $("magpiePanel").hidden = id !== "magpie";
   $("customPanel").hidden = id !== "custom";
   $("localPanel").hidden = !localProviders.includes(id) && id !== "vercel";
   localSpeech = false;
@@ -300,6 +306,40 @@ async function loadProvider(login = false, detect = false, refresh = false) {
       result.models.length
         ? result.models
         : [{ id: prefs.models.deepseek, audio: true }],
+      true,
+    );
+    return;
+  }
+  if (id === "magpie") {
+    if (!refresh) {
+      $("magpieUrl").value = prefs.magpieUrl || "http://127.0.0.1:3425/v1";
+    }
+    $("magpieState").textContent = "Connecting to Magpie…";
+    populate([]);
+    $("modelList").replaceChildren(new Option("Loading Magpie models…", ""));
+    const result = await sky.invoke(
+      "magpieModels",
+      $("magpieUrl").value.trim(),
+    );
+    if (ticket !== generation) return;
+    magpieVoiceReady = !!result.voiceReady;
+    if (result.error) {
+      $("magpieState").textContent = "Magpie not running";
+      warning(result.error);
+    } else {
+      $("magpieState").textContent = magpieVoiceReady
+        ? `Connected · ${result.models.length} vision+tool models · DeepSeek voice ready`
+        : `Connected · ${result.models.length} models · Text only (no DeepSeek voice key found)`;
+    }
+    populate(
+      result.models.length
+        ? result.models.map((m) => ({ ...m, audio: magpieVoiceReady }))
+        : [
+            {
+              id: prefs.models.magpie || prefs.defaults.magpie,
+              audio: magpieVoiceReady,
+            },
+          ],
       true,
     );
     return;
@@ -419,6 +459,7 @@ async function loadProvider(login = false, detect = false, refresh = false) {
 }
 $("rescan").onclick = () => loadProvider(false, false, true);
 $("loadCustomModels").onclick = () => loadProvider(false, false, true);
+$("loadMagpieModels").onclick = () => loadProvider(false, false, true);
 $("localGuide").onclick = () =>
   sky.invoke("localGuide").catch((e) => warning(message(e)));
 $("login").onclick = () => loadProvider(true);
@@ -632,6 +673,7 @@ async function save(listen) {
       preferences: $("preferences").value,
       trialUrl: $("trialUrl").value.trim(),
       customUrl: $("customUrl").value.trim(),
+      magpieUrl: $("magpieUrl").value.trim(),
       slow: $("slow").checked,
       autoListen: canSpeak() && $("autoListen").checked && (!first || start),
     });
