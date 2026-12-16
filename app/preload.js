@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld("sky", {
         "routerModels",
         "gatewayModels",
         "deepseekModels",
+        "customModels",
         "localModels",
         "localGuide",
         "permissions",

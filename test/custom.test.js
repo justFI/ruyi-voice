@@ -1,4 +1,6 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const test = require("node:test");
 
 const {
@@ -203,4 +205,56 @@ test("CustomOpenAI sends screenshots and executes desktop tools without an API k
   assert.deepEqual(actions, [[{ action: "click", x: 100, y: 200 }]]);
   assert.deepEqual(answers, ["已点击目标。"]);
   assert.deepEqual(errors, []);
+});
+
+test("preload.js IPC whitelists match main.js handlers and renderer calls", () => {
+  const mainSrc = fs.readFileSync(
+    path.join(__dirname, "../app/main.js"),
+    "utf8",
+  );
+  const preloadSrc = fs.readFileSync(
+    path.join(__dirname, "../app/preload.js"),
+    "utf8",
+  );
+
+  const mainHandles = new Set(
+    [...mainSrc.matchAll(/ipcMain\.handle\(\s*"([^"]+)"/g)].map((m) => m[1]),
+  );
+  const mainOns = new Set(
+    [...mainSrc.matchAll(/ipcMain\.on\(\s*"([^"]+)"/g)].map((m) => m[1]),
+  );
+
+  const invokeBlock =
+    /invoke:\s*\([^)]*\)\s*=>\s*\{\s*if\s*\(\s*\[([\s\S]*?)\]/.exec(preloadSrc);
+  assert.ok(invokeBlock, "invoke whitelist block must exist in preload.js");
+  const preloadInvokes = new Set(
+    [...invokeBlock[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]),
+  );
+
+  const sendBlock =
+    /send:\s*\([^)]*\)\s*=>\s*\{\s*if\s*\(\s*\[([\s\S]*?)\]/.exec(preloadSrc);
+  assert.ok(sendBlock, "send whitelist block must exist in preload.js");
+  const preloadSends = new Set(
+    [...sendBlock[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]),
+  );
+
+  assert.deepEqual([...preloadInvokes].sort(), [...mainHandles].sort());
+  assert.deepEqual([...preloadSends].sort(), [...mainOns].sort());
+
+  // Also ensure every sky.invoke(...) and sky.send(...) in renderer scripts is whitelisted
+  for (const file of ["bar.js", "setup.js", "overlay.js"]) {
+    const src = fs.readFileSync(path.join(__dirname, "../app", file), "utf8");
+    for (const m of src.matchAll(/sky\.invoke\(\s*"([^"]+)"/g)) {
+      assert.ok(
+        preloadInvokes.has(m[1]),
+        `${file}: sky.invoke("${m[1]}") missing from preload.js`,
+      );
+    }
+    for (const m of src.matchAll(/sky\.send\(\s*"([^"]+)"/g)) {
+      assert.ok(
+        preloadSends.has(m[1]),
+        `${file}: sky.send("${m[1]}") missing from preload.js`,
+      );
+    }
+  }
 });
