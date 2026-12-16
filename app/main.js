@@ -40,6 +40,11 @@ const { ready, discover } = require("./local-services");
 const { Subscription, Server } = require("./codex");
 const { OpenRouter, catalog } = require("./openrouter");
 const {
+  CustomOpenAI,
+  DEFAULT_CUSTOM_URL,
+  fetchCustomModels,
+} = require("./custom");
+const {
   availableKey,
   modelSettings,
   credentials,
@@ -281,6 +286,7 @@ function settings() {
     provider: provider(),
     fallbackProvider: availableKey(config) || "trial",
     trial: trialStatus(config),
+    customUrl: config.customUrl || DEFAULT_CUSTOM_URL,
     defaults,
     models: modelSettings(config),
     liveModels,
@@ -316,6 +322,25 @@ let routerList;
 ipcMain.handle("routerModels", async () => {
   routerList = await catalog();
   return routerList;
+});
+ipcMain.handle("customModels", async (_, { baseUrl, key } = {}) => {
+  const effectiveKey =
+    (typeof key === "string" && key.trim()) ||
+    readKey("custom", config, safeStorage) ||
+    "";
+  const [modelsResult, speech] = await Promise.all([
+    fetchCustomModels(
+      baseUrl || config.customUrl || DEFAULT_CUSTOM_URL,
+      effectiveKey,
+    )
+      .then((models) => ({ models, error: "" }))
+      .catch((e) => ({ models: [], error: e.message })),
+    ready("whisper").then(
+      () => true,
+      () => false,
+    ),
+  ]);
+  return { ...modelsResult, speech };
 });
 const openMicrophone = () =>
   shell.openExternal(
@@ -821,6 +846,7 @@ function connect() {
     openrouter: OpenRouter,
     vercel: Vercel,
     deepseek: DeepSeek,
+    custom: CustomOpenAI,
   }[mode];
   let settled;
   function prepare() {
@@ -833,6 +859,7 @@ function connect() {
     prepare,
     provider: mode,
     model: modelSettings(config)[mode],
+    customUrl: config.customUrl || DEFAULT_CUSTOM_URL,
     trialEndpoint: trialInfo.endpoint,
     trialDeviceId: trialInfo.deviceId,
     trialToken: config.trialToken || "",
@@ -971,7 +998,7 @@ ipcMain.on("audio", (_, bytes) => {
 ipcMain.handle("voice", async (_, automatic = false) => {
   const requested = epoch;
   if (
-    ["studio", "ollama", "vercel"].includes(provider()) &&
+    ["studio", "ollama", "vercel", "custom"].includes(provider()) &&
     !whisperLanguage(config.language)
   )
     throw Error(
@@ -1007,9 +1034,11 @@ ipcMain.handle("voice", async (_, automatic = false) => {
               ? "Connecting to Gemini Live…"
               : provider() === "openrouter"
                 ? "Preparing OpenRouter…"
-                : provider() === "minicpm"
-                  ? "Loading MiniCPM Live…"
-                  : "Checking local Whisper…",
+                : provider() === "custom"
+                  ? "Preparing Custom OpenAI…"
+                  : provider() === "minicpm"
+                    ? "Loading MiniCPM Live…"
+                    : "Checking local Whisper…",
     );
     await client.voiceReady();
   }

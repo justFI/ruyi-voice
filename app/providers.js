@@ -14,6 +14,7 @@ const names = {
   routerlive: "OpenRouter",
   gemini: "Google Gemini",
   deepseek: "DeepSeek",
+  custom: "Custom OpenAI",
 };
 const slots = {
   api: "secret",
@@ -22,6 +23,7 @@ const slots = {
   routerlive: "routerSecret",
   gemini: "geminiSecret",
   deepseek: "deepseekSecret",
+  custom: "customSecret",
 };
 const variables = {
   api: "OPENAI_API_KEY",
@@ -30,6 +32,7 @@ const variables = {
   routerlive: "OPENROUTER_API_KEY",
   gemini: "GEMINI_API_KEY",
   deepseek: "DEEPSEEK_API_KEY",
+  custom: "CUSTOM_API_KEY",
 };
 const liveModels = {
   gemini: ["gemini-4-live", "gemini-3.8-live"],
@@ -47,6 +50,7 @@ const defaults = {
   studio: "",
   minicpm: "MiniCPM-o 4.5",
   chatgpt: "",
+  custom: "cursor/gemini-4-hydrogen@300k",
 };
 
 // Keep an explicit choice, including a subscription or local model, across launches.
@@ -90,7 +94,8 @@ function saveConfig(config, prefs, storage, env = process.env) {
       ? !studioId(model)
       : id === "minicpm"
         ? model !== defaults.minicpm
-        : typeof model !== "string" || !/^[~a-zA-Z0-9._:/-]{1,160}$/.test(model)
+        : typeof model !== "string" ||
+          !/^[~@a-zA-Z0-9._:/-]{1,160}$/.test(model)
   )
     throw Error("Choose a model first.");
   if (id === "ollama" && !localModel(model))
@@ -115,24 +120,43 @@ function saveConfig(config, prefs, storage, env = process.env) {
     ...(typeof prefs.trialUrl === "string"
       ? { trialUrl: prefs.trialUrl.trim().slice(0, 300) }
       : {}),
+    ...(typeof prefs.customUrl === "string"
+      ? { customUrl: prefs.customUrl.trim().replace(/\/+$/, "").slice(0, 300) }
+      : {}),
   };
+  if (id === "custom") {
+    let validUrl = false;
+    if (next.customUrl) {
+      try {
+        const parsed = new URL(next.customUrl);
+        validUrl = ["http:", "https:"].includes(parsed.protocol);
+      } catch {}
+    }
+    if (!validUrl) {
+      throw Error(
+        "Enter a valid Custom OpenAI Base URL (http:// or https://).",
+      );
+    }
+  }
   if (slots[id]) {
     const slot = slots[id];
     if (remove) delete next[slot];
     if (key) {
       if (env[variables[id]]) throw Error("The environment key is active.");
-      if (id !== "vercel" && /^vck[_-]/.test(key))
-        throw Error("Choose Vercel AI Gateway for this key.");
-      if (id === "vercel" && /^(sk-|AIza|AQ\.|vcp_)/.test(key))
-        throw Error("Use a Vercel AI Gateway API key.");
-      if ((id === "api" || id === "deepseek") && key.startsWith("sk-or-"))
-        throw Error("Choose OpenRouter for this key.");
-      if (slot === "routerSecret" && !key.startsWith("sk-or-"))
-        throw Error("Use an OpenRouter key beginning with sk-or-.");
-      if (id === "gemini" && key.startsWith("sk-"))
-        throw Error("Use a Gemini API key from Google AI Studio.");
-      if ((id === "api" || id === "deepseek") && /^(AIza|AQ\.)/.test(key))
-        throw Error("Choose Gemini Live · Google for this key.");
+      if (id !== "custom") {
+        if (id !== "vercel" && /^vck[_-]/.test(key))
+          throw Error("Choose Vercel AI Gateway for this key.");
+        if (id === "vercel" && /^(sk-|AIza|AQ\.|vcp_)/.test(key))
+          throw Error("Use a Vercel AI Gateway API key.");
+        if ((id === "api" || id === "deepseek") && key.startsWith("sk-or-"))
+          throw Error("Choose OpenRouter for this key.");
+        if (slot === "routerSecret" && !key.startsWith("sk-or-"))
+          throw Error("Use an OpenRouter key beginning with sk-or-.");
+        if (id === "gemini" && key.startsWith("sk-"))
+          throw Error("Use a Gemini API key from Google AI Studio.");
+        if ((id === "api" || id === "deepseek") && /^(AIza|AQ\.)/.test(key))
+          throw Error("Choose Gemini Live · Google for this key.");
+      }
       if (
         !storage.isEncryptionAvailable() ||
         (typeof storage.getSelectedStorageBackend === "function" &&
@@ -143,7 +167,7 @@ function saveConfig(config, prefs, storage, env = process.env) {
         );
       next[slot] = storage.encryptString(key).toString("base64");
     }
-    if (!env[variables[id]] && !next[slot] && !remove)
+    if (id !== "custom" && !env[variables[id]] && !next[slot] && !remove)
       throw Error("Enter your " + names[id] + " API key.");
     if (remove && !key) next.autoListen = false;
   }

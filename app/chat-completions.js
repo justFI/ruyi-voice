@@ -332,7 +332,8 @@ class ChatCompletions {
   async ask(text, audio, fromVoice = Boolean(audio), goalOverride = "") {
     this.clearDraft();
     this.turn?.abort();
-    const { label, endpoint } = this.constructor;
+    const label = this.constructor.label;
+    const endpoint = this.endpoint || this.constructor.endpoint;
     const turn = new AbortController();
     this.turn = turn;
     this.running = true;
@@ -454,7 +455,7 @@ class ChatCompletions {
             redirect: "error",
             signal: AbortSignal.any([turn.signal, AbortSignal.timeout(90000)]),
             headers: {
-              Authorization: "Bearer " + this.key,
+              ...(this.key ? { Authorization: "Bearer " + this.key } : {}),
               "Content-Type": "application/json",
               ...this.constructor.headers,
             },

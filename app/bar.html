@@ -118,6 +118,7 @@
             <option value="api">OpenAI API · Realtime</option>
             <option value="openrouter">OpenRouter API</option>
             <option value="vercel">Vercel AI Gateway</option>
+            <option value="custom">Custom OpenAI / Magpie Gateway</option>
             <optgroup label="On this computer">
               <option value="studio">MonstarX Studio</option>
               <option value="ollama">Ollama</option>
@@ -139,6 +140,18 @@
               spellcheck="false"
               placeholder="https://ruyi-trial.<your-subdomain>.workers.dev"
             />
+          </div>
+          <div id="customPanel" hidden>
+            <label for="customUrl">Base URL (OpenAI-compatible /v1)</label>
+            <div class="row">
+              <input
+                id="customUrl"
+                type="url"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="http://127.0.0.1:3425/v1"
+              /><button type="button" id="loadCustomModels">Load models</button>
+            </div>
           </div>
           <div id="localPanel" hidden>
             <div class="row">

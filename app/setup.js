@@ -7,6 +7,7 @@ const names = {
   openrouter: "OpenRouter",
   deepseek: "DeepSeek",
   vercel: "Vercel AI Gateway",
+  custom: "Custom OpenAI",
   ollama: "Ollama",
   studio: "MonstarX Studio",
   minicpm: "Local live",
@@ -27,6 +28,8 @@ const descriptions = {
     "OpenRouter bills your API account. Your prompts, screen images and voice clips may go to third-party model providers.",
   deepseek:
     "Uses your official DeepSeek API key. DeepSeek Flash sees your screen, and DeepSeek ASR & TTS handle voice commands and spoken replies.",
+  custom:
+    "Connect any OpenAI-compatible gateway (e.g. Magpie at http://127.0.0.1:3425/v1). API key is optional. Voice uses local Whisper.",
   ollama:
     "Choose a local vision model. Turn off Ollama cloud features. Whisper runs on this computer for voice commands.",
   studio:
@@ -47,7 +50,8 @@ const tested = new Set();
 const selected = () => $("provider").value;
 const modelId = () =>
   $("model").hidden ? $("modelList").value : $("model").value.trim();
-const usesWhisper = () => ["studio", "ollama", "vercel"].includes(selected());
+const usesWhisper = () =>
+  ["studio", "ollama", "vercel", "custom"].includes(selected());
 const languageEntry = () =>
   prefs.languages.find(({ id }) => id === $("language").value);
 const speechBlocked = () => usesWhisper() && languageEntry()?.whisper === false;
@@ -57,7 +61,7 @@ const canSpeak = () =>
     selected() === "api" ||
     selected() === "deepseek" ||
     selected() === "trial" ||
-    (["ollama", "vercel"].includes(selected()) && localSpeech));
+    (["ollama", "vercel", "custom"].includes(selected()) && localSpeech));
 
 function loadLanguages() {
   $("language").replaceChildren(
@@ -227,7 +231,7 @@ async function loadProvider(login = false, detect = false, refresh = false) {
   // Switching providers must never opt someone into sharing their screen on launch.
   if (!refresh)
     $("autoListen").checked = prefs.provider === id && prefs.autoListen;
-  $("getKey").hidden = !cred || !!cred.env;
+  $("getKey").hidden = !cred || !!cred.env || id === "custom";
   if (!refresh) {
     remove = false;
     $("key").value = "";
@@ -236,6 +240,7 @@ async function loadProvider(login = false, detect = false, refresh = false) {
   $("api").hidden = !cred;
   $("plan").hidden = id !== "chatgpt";
   $("trialPanel").hidden = id !== "trial";
+  $("customPanel").hidden = id !== "custom";
   $("localPanel").hidden = !localProviders.includes(id) && id !== "vercel";
   localSpeech = false;
   $("notice").textContent = descriptions[id];
@@ -257,7 +262,9 @@ async function loadProvider(login = false, detect = false, refresh = false) {
             ? "Paste your Google AI Studio key"
             : id === "openrouter" || id === "routerlive"
               ? "sk-or-…"
-              : "sk-…";
+              : id === "custom"
+                ? "Optional (leave blank for local gateway)"
+                : "sk-…";
     $("remove").hidden = !cred.saved || !!cred.env;
   }
   if (prefs.liveModels[id]) {
@@ -293,6 +300,33 @@ async function loadProvider(login = false, detect = false, refresh = false) {
       result.models.length
         ? result.models
         : [{ id: prefs.models.deepseek, audio: true }],
+      true,
+    );
+    return;
+  }
+  if (id === "custom") {
+    if (!refresh) {
+      $("customUrl").value = prefs.customUrl || "http://127.0.0.1:3425/v1";
+    }
+    populate([]);
+    $("modelList").replaceChildren(new Option("Loading models…", ""));
+    const result = await sky.invoke("customModels", {
+      baseUrl: $("customUrl").value.trim(),
+      key: $("key").value.trim(),
+    });
+    if (ticket !== generation) return;
+    localSpeech = result.speech;
+    if (result.error) {
+      warning(result.error + " You can still type a model ID manually.");
+    } else if (!result.models.length) {
+      warning(
+        "No vision+tool models found at /models. Type a model ID manually.",
+      );
+    }
+    populate(
+      result.models.length
+        ? result.models
+        : [{ id: prefs.models.custom || prefs.defaults.custom }],
       true,
     );
     return;
@@ -384,6 +418,7 @@ async function loadProvider(login = false, detect = false, refresh = false) {
   populate(list);
 }
 $("rescan").onclick = () => loadProvider(false, false, true);
+$("loadCustomModels").onclick = () => loadProvider(false, false, true);
 $("localGuide").onclick = () =>
   sky.invoke("localGuide").catch((e) => warning(message(e)));
 $("login").onclick = () => loadProvider(true);
@@ -557,7 +592,13 @@ async function save(listen) {
   if (checking || $("save").disabled) return;
   const id = selected();
   const cred = prefs.credentials[id];
-  if (cred && !cred.env && !cred.saved && !$("key").value.trim()) {
+  if (
+    cred &&
+    id !== "custom" &&
+    !cred.env &&
+    !cred.saved &&
+    !$("key").value.trim()
+  ) {
     tabs("Connection");
     warning(
       "Enter your " + names[id] + " API key or choose another connection.",
@@ -590,6 +631,7 @@ async function save(listen) {
       remove,
       preferences: $("preferences").value,
       trialUrl: $("trialUrl").value.trim(),
+      customUrl: $("customUrl").value.trim(),
       slow: $("slow").checked,
       autoListen: canSpeak() && $("autoListen").checked && (!first || start),
     });
