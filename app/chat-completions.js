@@ -419,8 +419,8 @@ class ChatCompletions {
         i++
       ) {
         this.arm();
-        this.status("Looking…");
-        this.trace?.(i ? "👀 重新查看屏幕" : "👀 查看屏幕");
+        this.status(i ? "正在观察界面变化…" : "正在查看当前屏幕…");
+        if (!i) this.trace?.("👀 正在查看当前屏幕…");
         const [url, frontApp] = await Promise.all([
           this.frame(),
           this.activeApp ? this.activeApp().catch(() => "") : "",
@@ -442,7 +442,6 @@ class ChatCompletions {
         ];
         messages.push({ role: "user", content });
         this.status("Thinking…");
-        const startedAt = Date.now();
         let message;
         for (let attempt = 0; attempt < 3; attempt++) {
           const baseOptions = this.options?.() || {};
@@ -497,11 +496,9 @@ class ChatCompletions {
             break;
           }
           if (attempt < 2) {
-            this.trace?.(`⚠️ 模型返回空响应，正在重试 (${attempt + 1}/2)…`);
+            this.trace?.("⏳ 正在重试连接模型…");
           }
         }
-        const secs = ((Date.now() - startedAt) / 1000).toFixed(2);
-        this.trace?.(`⚡ ${label} 响应 · ${secs}s`);
         if (!message.tool_calls?.length) {
           if (typeof message.content !== "string" || !message.content.trim())
             throw Error("No answer from this model.");
@@ -525,8 +522,13 @@ class ChatCompletions {
         let roundHadAction = false;
         for (const call of calls) {
           let steps;
+          let doing = "";
+          let nextNote = "";
           try {
             const parsed = JSON.parse(call.function.arguments || "{}");
+            doing = typeof parsed.doing === "string" ? parsed.doing.trim() : "";
+            nextNote =
+              typeof parsed.next === "string" ? parsed.next.trim() : "";
             steps = validate(
               this.normalizeSteps
                 ? this.normalizeSteps(parsed.steps)
@@ -587,7 +589,14 @@ class ChatCompletions {
             lastClickKey = "";
             repeatClickCount = 0;
           }
-          const result = await this.act(steps);
+          if (doing) {
+            this.status(doing);
+            this.trace?.("正在做：" + doing);
+          }
+          if (nextNote) {
+            this.trace?.("接下来：" + nextNote);
+          }
+          const result = await this.act(steps, false, Boolean(doing));
           if (turn.signal.aborted) return;
           toolReplies.push({
             role: "tool",

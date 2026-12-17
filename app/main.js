@@ -205,51 +205,43 @@ const trace = (text) => {
 };
 const traceClear = () => ui("traceClear");
 function formatStep(s) {
-  const pos =
-    s.x != null && s.y != null
-      ? ` (${Math.round(s.x)}, ${Math.round(s.y)})`
-      : "";
   switch (s.action) {
     case "open":
-      return "🚀 打开应用：" + s.text;
+      return "正在打开 " + s.text;
     case "quit":
-      return "🛑 退出应用：" + s.text;
+      return "正在退出 " + s.text;
     case "click":
-      return "🖱 点击" + (pos || "当前位置");
+      return "正在点击目标位置";
     case "double_click":
-      return "🖱 双击" + (pos || "当前位置");
+      return "正在双击目标位置";
     case "right_click":
-      return "🖱 右键点击" + (pos || "当前位置");
+      return "正在打开右键菜单";
     case "move":
-      return "↗ 移动鼠标到" + pos;
+      return "正在移动光标";
     case "scroll":
-      return (s.dy >= 0 ? "↕ 向下滚动 " : "↕ 向上滚动 ") + Math.abs(s.dy);
+      return s.dy >= 0 ? "正在向下滚动页面" : "正在向上滚动页面";
     case "type":
       return (
-        "⌨ 输入：「" +
-        s.text.slice(0, 60) +
-        (s.text.length > 60 ? "…" : "") +
+        "正在输入：「" +
+        s.text.slice(0, 40) +
+        (s.text.length > 40 ? "…" : "") +
         "」"
       );
     case "press":
-      return "⌘ 按键：" + s.text;
+      return "正在执行快捷键";
     case "label":
-      return "🏷 标记：「" + s.text + "」" + pos;
+      return "正在标注：「" + s.text + "」";
     case "box":
     case "line":
-      return "📐 标注区域" + pos;
+      return "正在标注屏幕区域";
     case "copy_region":
-      return "📋 截屏到剪贴板";
+      return "正在截图到剪贴板";
     case "record":
-      return "🎬 录屏 " + s.seconds + " 秒";
-    case "wait": {
-      const sec = Number.isFinite(s.seconds)
-        ? Number(s.seconds.toFixed(1))
-        : 0.4;
-      return "⏳ 等待 " + sec + " 秒";
-    }
+      return "正在录制屏幕";
+    case "wait":
+      return "正在等待界面响应…";
     default:
-      return "• " + s.action;
+      return "正在执行操作";
   }
 }
 const primary = () => screen.getPrimaryDisplay();
@@ -667,7 +659,7 @@ async function openProgram(name) {
     });
   else await shell.openExternal(target);
 }
-async function act(steps, localOnly = false) {
+async function act(steps, localOnly = false, quiet = false) {
   disarm();
   if (!localOnly) shortcuts.reset();
   const token = epoch;
@@ -687,8 +679,11 @@ async function act(steps, localOnly = false) {
     let observed;
     if (!["label", "line", "box", "open", "quit", "record"].includes(a))
       observed = await check();
-    status(a.replaceAll("_", " ") + "…");
-    trace(formatStep(s));
+    if (!quiet) {
+      const label = formatStep(s);
+      status(label);
+      trace(label);
+    }
     if (["label", "box", "line"].includes(a)) {
       mark(s);
       continue;

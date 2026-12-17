@@ -202,6 +202,16 @@ const tool = {
     type: "object",
     required: ["steps"],
     properties: {
+      doing: {
+        type: "string",
+        description:
+          "Brief natural-language summary (1 short phrase in the user's language) of what you are doing in this step, e.g. '正在打开右键菜单整理桌面'. Never include coordinates or key codes.",
+      },
+      next: {
+        type: "string",
+        description:
+          "Optional brief natural-language note of what needs to happen next, e.g. '接下来需要选择「使用叠放」'.",
+      },
       steps: {
         type: "array",
         minItems: 1,

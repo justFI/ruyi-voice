@@ -207,3 +207,80 @@ test("function keys f1-f12 are supported in shortcuts, linux chords, and native 
     }
   }
 });
+
+test("DeepSeek emits human-friendly doing/next progress traces instead of raw response timings", async () => {
+  const traces = [];
+  const statuses = [];
+  const actCalls = [];
+  const answers = [];
+  let round = 0;
+
+  const client = new DeepSeek(
+    "sk-test",
+    {
+      model: "deepseek-flash",
+      preferences: "",
+      language: "zh-Hans",
+      arm() {},
+      cancel() {},
+      frame: async () => "data:image/jpeg;base64,ZmFrZQ==",
+      act: async (steps, localOnly, quiet) => {
+        actCalls.push({ steps, localOnly, quiet });
+        return "Executed";
+      },
+      done: (msg) => answers.push(msg),
+      error: (msg) => assert.fail("Unexpected error: " + msg),
+      status: (s) => statuses.push(s),
+      trace: (t) => traces.push(t),
+    },
+    async () => {
+      round++;
+      if (round === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  role: "assistant",
+                  content: "",
+                  tool_calls: [
+                    {
+                      id: "call_1",
+                      type: "function",
+                      function: {
+                        name: "desktop",
+                        arguments: JSON.stringify({
+                          doing: "正在右键桌面空白处",
+                          next: "接下来需要选择「使用叠放」",
+                          steps: [{ action: "right_click", x: 200, y: 200 }],
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            { message: { role: "assistant", content: "桌面已整理好。" } },
+          ],
+        }),
+        { status: 200 },
+      );
+    },
+  );
+
+  await client.ask("帮我整理桌面");
+  assert.deepEqual(answers, ["桌面已整理好。"]);
+  assert.equal(actCalls[0].quiet, true);
+  assert.ok(traces.includes("正在做：正在右键桌面空白处"));
+  assert.ok(traces.includes("接下来：接下来需要选择「使用叠放」"));
+  assert.ok(statuses.includes("正在右键桌面空白处"));
+  assert.ok(!traces.some((t) => /响应 ·/.test(t)));
+  assert.ok(!traces.some((t) => t.includes("重新查看屏幕")));
+});
