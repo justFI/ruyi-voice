@@ -73,6 +73,7 @@ const {
   alignWindowsPointer,
 } = require("./input-guard");
 const { mapNormalizedPoint, displayForCapture } = require("./coordinates");
+const { SelfKeyGuard } = require("./key-guard");
 const {
   createControlServer,
   defaultControlFilePath,
@@ -125,6 +126,7 @@ async function account(login) {
 }
 ipcMain.handle("account", (_, login) => account(login));
 const shortcuts = new LocalCommands();
+const keyGuard = new SelfKeyGuard();
 const linux = process.platform === "linux";
 const driver = linux ? require("./linux").linux() : require("./native");
 // Keep overlay bounds and input transparency under XWayland. Hyprland handles
@@ -430,18 +432,28 @@ async function release() {
   if (previous) driver.focus?.(previous);
 }
 function watchCtrlC() {
+  if (keyGuard.hasPendingRewatch("Control+C")) return;
   if (!globalShortcut.isRegistered("Control+C"))
     globalShortcut.register("Control+C", () => {
+      if (keyGuard.shouldIgnore("Control+C")) return;
       stop("已停止（Ctrl + C）");
     });
 }
 function unwatchCtrlC() {
+  keyGuard.cancelRewatch("Control+C");
   if (globalShortcut.isRegistered("Control+C"))
     globalShortcut.unregister("Control+C");
 }
+function unwatchEscape() {
+  keyGuard.cancelRewatch("Escape");
+  if (globalShortcut.isRegistered("Escape"))
+    globalShortcut.unregister("Escape");
+}
 function watchEscape() {
+  if (keyGuard.hasPendingRewatch("Escape")) return;
   if (!globalShortcut.isRegistered("Escape"))
     globalShortcut.register("Escape", () => {
+      if (keyGuard.shouldIgnore("Escape")) return;
       const now = Date.now();
       if (now - escapeTime < 1000) {
         stop();
@@ -450,7 +462,7 @@ function watchEscape() {
         stop();
         watchEscape();
         setTimeout(() => {
-          if (!busy && !voice) globalShortcut.unregister("Escape");
+          if (!busy && !voice) unwatchEscape();
         }, 1050);
         status("Paused · Esc again to close");
       }
@@ -458,6 +470,7 @@ function watchEscape() {
     });
 }
 function cancel() {
+  keyGuard.cancelRewatch();
   disarm();
   epoch++;
   ui("cancel");
@@ -479,7 +492,7 @@ function stop(message = "") {
   voice = busy = false;
   visibility?.restore();
   tray?.setToolTip("Ruyi");
-  globalShortcut.unregister("Escape");
+  unwatchEscape();
   unwatchCtrlC();
   ui("reset");
   activity("");
@@ -507,7 +520,7 @@ function finish(message) {
   else status(message);
   ui("busy", false);
   if (!voice) {
-    globalShortcut.unregister("Escape");
+    unwatchEscape();
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
       ui("release");
@@ -818,20 +831,21 @@ async function act(steps, localOnly = false, quiet = false) {
     if (a === "scroll") await driver.scroll(s.dy);
     if (a === "press") {
       // Otherwise our global stop shortcuts intercept Escape or Ctrl+C before
-      // they reach the active app.
-      const chord = s.text.trim().toLowerCase().replace(/\s+/g, "");
-      const sendEscape =
-        chord === "escape" && globalShortcut.isRegistered("Escape");
-      const sendCtrlC =
-        chord === "ctrl+c" && globalShortcut.isRegistered("Control+C");
-      if (sendEscape) globalShortcut.unregister("Escape");
-      if (sendCtrlC) unwatchCtrlC();
-      try {
-        await driver.press(s.text);
-      } finally {
-        if (sendEscape && token === epoch && (busy || voice)) watchEscape();
-        if (sendCtrlC && token === epoch && busy) watchCtrlC();
-      }
+      // they reach the active app, or catch our own asynchronously-delivered
+      // synthesized key press after re-registering.
+      await keyGuard.runProtectedPress(s.text, () => driver.press(s.text), {
+        isRegistered: (key) => globalShortcut.isRegistered(key),
+        unregister: (key) =>
+          key === "Control+C" ? unwatchCtrlC() : unwatchEscape(),
+        rewatch: {
+          Escape: watchEscape,
+          "Control+C": watchCtrlC,
+        },
+        shouldRewatch: {
+          Escape: () => token === epoch && (busy || voice),
+          "Control+C": () => token === epoch && busy,
+        },
+      });
     }
     if (a === "type") {
       for (const chunk of linux ? [s.text] : s.text.match(/.{1,60}/gsu)) {
@@ -1509,6 +1523,7 @@ else
     });
   });
 app.on("will-quit", () => {
+  keyGuard.cancelRewatch();
   controlServer?.close();
   live?.close();
   auth?.close();
