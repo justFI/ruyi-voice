@@ -1,9 +1,37 @@
 const { Speech } = require("./speech");
-const { tool, validate, LocalCommands } = require("./commands");
+const {
+  tool,
+  validate,
+  LocalCommands,
+  SHORTCUT_FORMAT_HINT,
+} = require("./commands");
 const { AgentRuntime } = require("./agent");
 
 const IDLE_NOISE_PATTERN =
   /^(?:嗯+|啊+|哦+|呃+|唉+|哈+|ok|okay|uh+|um+|hmm+)$/i;
+
+function isFatalActionError(err, signal) {
+  if (signal?.aborted) return true;
+  if (!err) return false;
+  if (err.name === "AbortError" || err.name === "TimeoutError") return true;
+  const msg = typeof err.message === "string" ? err.message : "";
+  return /^(?:Cancelled|Canceled|Aborted)\b|timed out|timeout|Allow Accessibility|Screen capture timed out|Input requires Hyprland/i.test(
+    msg,
+  );
+}
+
+function formatToolErrorReply(errorMessage, phase = "validation") {
+  const prefix =
+    phase === "execution"
+      ? `Desktop action failed (${errorMessage}).`
+      : `Invalid desktop step (${errorMessage}).`;
+  return (
+    prefix +
+    " Every step needs a valid action; open/quit/type/press/label require a non-empty string field 'text'; scroll requires integer 'dy' (-3000..3000); coordinates x,y must be 0..1000. For 'press' shortcuts: " +
+    SHORTCUT_FORMAT_HINT +
+    " Fix the arguments or try an alternative UI action (e.g. clicking the button directly) and retry."
+  );
+}
 
 class ChatCompletions {
   constructor(key, callbacks, request = fetch) {
@@ -504,7 +532,8 @@ class ChatCompletions {
             input_audio: { format: "wav", data: audio.split(",")[1] },
           }
         : { type: "text", text };
-      let retries = 0;
+      let toolErrors = 0;
+      const maxToolErrors = this.constructor.maxToolErrors ?? 3;
       let actionRounds = 0;
       let waitRounds = 0;
       let consecutiveWaits = 0;
@@ -639,15 +668,12 @@ class ChatCompletions {
                 : parsed.steps,
             );
           } catch (err) {
-            if (!this.constructor.retryValidation || ++retries > 2) throw err;
+            if (++toolErrors >= maxToolErrors) throw err;
             this.trace?.("⚠️ 参数修正重试：" + err.message);
             toolReplies.push({
               role: "tool",
               tool_call_id: call.id,
-              content:
-                "Invalid desktop step (" +
-                err.message +
-                "). Every step needs valid action; open/quit/type/press/label require a non-empty string field 'text'; scroll requires integer 'dy'; coordinates x,y must be 0..1000. Fix the arguments and try again.",
+              content: formatToolErrorReply(err.message, "validation"),
             });
             continue;
           }
@@ -717,7 +743,21 @@ class ChatCompletions {
           if (nextNote) {
             this.trace?.("接下来：" + nextNote);
           }
-          const result = await this.act(steps, false, Boolean(doing));
+          let result;
+          try {
+            result = await this.act(steps, false, Boolean(doing));
+          } catch (err) {
+            if (turn.signal.aborted) return;
+            if (isFatalActionError(err, turn.signal)) throw err;
+            if (++toolErrors >= maxToolErrors) throw err;
+            this.trace?.("⚠️ 操作修正重试：" + err.message);
+            toolReplies.push({
+              role: "tool",
+              tool_call_id: call.id,
+              content: formatToolErrorReply(err.message, "execution"),
+            });
+            continue;
+          }
           if (turn.signal.aborted) return;
           toolReplies.push({
             role: "tool",

@@ -66,6 +66,180 @@ const zhApps = {
 };
 const appNames = [...Object.keys(programs), ...folders];
 
+const SHORTCUT_MODIFIERS = new Set(["primary", "ctrl", "alt", "shift", "meta"]);
+const SHORTCUT_NAMED_KEYS = new Set([
+  "space",
+  "enter",
+  "tab",
+  "escape",
+  "backspace",
+  "delete",
+  "home",
+  "end",
+  "left",
+  "right",
+  "up",
+  "down",
+  "pageup",
+  "pagedown",
+  "-",
+  "=",
+  ",",
+  ".",
+  "/",
+  "[",
+  "]",
+  "f1",
+  "f2",
+  "f3",
+  "f4",
+  "f5",
+  "f6",
+  "f7",
+  "f8",
+  "f9",
+  "f10",
+  "f11",
+  "f12",
+]);
+const SHORTCUT_FORMAT_HINT =
+  "Use [modifier+]key with modifiers (primary, ctrl, alt, shift, meta; primary = Cmd on macOS / Ctrl on Windows & Linux; aliases cmd/command/opt/option/control/return/esc/spacebar/del are supported) and a single key: a-z, 0-9, f1-f12, - = , . / [ ], space, enter, tab, escape, backspace, delete, home, end, left, right, up, down, pageup, pagedown.";
+
+function isCanonicalKey(token) {
+  return /^[a-z0-9]$/.test(token) || SHORTCUT_NAMED_KEYS.has(token);
+}
+
+function mapShortcutAlias(rawToken, platform = process.platform) {
+  const token = rawToken.trim().toLowerCase();
+  if (!token) return "";
+  switch (token) {
+    case "cmd":
+    case "command":
+    case "⌘":
+      return platform === "darwin" ? "primary" : "meta";
+    case "super":
+    case "win":
+    case "windows":
+    case "gui":
+      return "meta";
+    case "option":
+    case "opt":
+    case "⌥":
+      return "alt";
+    case "control":
+    case "ctl":
+    case "⌃":
+      return "ctrl";
+    case "⇧":
+      return "shift";
+    case "return":
+    case "ret":
+    case "↵":
+    case "↩":
+      return "enter";
+    case "esc":
+    case "⎋":
+      return "escape";
+    case "spacebar":
+    case "space bar":
+    case "␣":
+      return "space";
+    case "del":
+    case "forwarddelete":
+    case "forward_delete":
+    case "forward-delete":
+    case "⌦":
+      return "delete";
+    case "bs":
+    case "bksp":
+    case "⌫":
+      return "backspace";
+    case "pgup":
+    case "page_up":
+    case "page-up":
+    case "page up":
+      return "pageup";
+    case "pgdn":
+    case "pgdown":
+    case "page_down":
+    case "page-down":
+    case "page down":
+      return "pagedown";
+    case "arrowleft":
+    case "left_arrow":
+    case "left arrow":
+      return "left";
+    case "arrowright":
+    case "right_arrow":
+    case "right arrow":
+      return "right";
+    case "arrowup":
+    case "up_arrow":
+    case "up arrow":
+      return "up";
+    case "arrowdown":
+    case "down_arrow":
+    case "down arrow":
+      return "down";
+    case "minus":
+    case "dash":
+      return "-";
+    case "equal":
+    case "equals":
+    case "plus":
+      return "=";
+    case "comma":
+      return ",";
+    case "period":
+    case "dot":
+      return ".";
+    case "slash":
+    case "forwardslash":
+      return "/";
+    case "leftbracket":
+    case "lbracket":
+    case "bracketleft":
+      return "[";
+    case "rightbracket":
+    case "rbracket":
+    case "bracketright":
+      return "]";
+    default:
+      return token;
+  }
+}
+
+function normalizeShortcut(raw, platform = process.platform) {
+  if (typeof raw !== "string" || !raw.trim()) {
+    throw Error(`Unsupported shortcut "${raw || ""}". ${SHORTCUT_FORMAT_HINT}`);
+  }
+  const parts = raw.split("+").map((p) => mapShortcutAlias(p, platform));
+  if (!parts.length || parts.length > 5 || parts.some((p) => !p)) {
+    throw Error(`Unsupported shortcut "${raw}". ${SHORTCUT_FORMAT_HINT}`);
+  }
+
+  const last = parts[parts.length - 1];
+  const rawMods = parts.slice(0, -1);
+
+  if (rawMods.some((m) => !SHORTCUT_MODIFIERS.has(m))) {
+    throw Error(`Unsupported shortcut "${raw}". ${SHORTCUT_FORMAT_HINT}`);
+  }
+  if (parts.length === 1) {
+    if (!isCanonicalKey(last) && !SHORTCUT_MODIFIERS.has(last)) {
+      throw Error(`Unsupported shortcut "${raw}". ${SHORTCUT_FORMAT_HINT}`);
+    }
+    return last;
+  }
+  if (!isCanonicalKey(last)) {
+    throw Error(`Unsupported shortcut "${raw}". ${SHORTCUT_FORMAT_HINT}`);
+  }
+  const dedupedMods = [];
+  for (const mod of rawMods) {
+    if (!dedupedMods.includes(mod)) dedupedMods.push(mod);
+  }
+  return [...dedupedMods, last].join("+");
+}
+
 function spoken(input) {
   return input
     .trim()
@@ -212,7 +386,7 @@ const maxSteps = 8;
 const tool = {
   type: "function",
   name: "desktop",
-  description: `Perform 1–${maxSteps} ordered actions per call, including waits. All positions and dimensions use 0 to 1000 on each axis. Inspect the new screen before the next batch. Note: copy_region only copies a region to the user's clipboard and NEVER sends an image back to you—never use copy_region to zoom in or read text. Use 'open' or 'quit' directly for known apps.`,
+  description: `Perform 1–${maxSteps} ordered actions per call, including waits. All positions and dimensions use 0 to 1000 on each axis. Inspect the new screen before the next batch. Note: copy_region only copies a region to the user's clipboard and NEVER sends an image back to you—never use copy_region to zoom in or read text. Use 'open' or 'quit' directly for known apps. For 'press', ${SHORTCUT_FORMAT_HINT}`,
   parameters: {
     type: "object",
     required: ["steps"],
@@ -243,7 +417,7 @@ const tool = {
             text: {
               type: "string",
               description:
-                "Literal typing, label, shortcut or app name: " +
+                "Literal typing, label, press shortcut (e.g. primary+l, ctrl+shift+tab, escape, f11), or app name: " +
                 appNames.join(", "),
             },
             dy: {
@@ -260,7 +434,7 @@ const tool = {
     },
   },
 };
-function validate(steps) {
+function validate(steps, platform = process.platform) {
   if (!Array.isArray(steps) || !steps.length || steps.length > maxSteps)
     throw Error(`Expected 1–${maxSteps} actions`);
   for (const s of steps) {
@@ -271,6 +445,9 @@ function validate(steps) {
       (typeof s.text !== "string" || !s.text || s.text.length > 5000)
     )
       throw Error("Invalid text");
+    if (a === "press") {
+      s.text = normalizeShortcut(s.text, platform);
+    }
     if (a === "open" && !appNames.includes(s.text))
       throw Error("Unsupported app");
     if (a === "quit" && !Object.hasOwn(programs, s.text))
@@ -312,6 +489,8 @@ module.exports = {
   programs,
   folders,
   validate,
+  normalizeShortcut,
+  SHORTCUT_FORMAT_HINT,
   tool,
   maxSteps,
 };

@@ -1,4 +1,5 @@
 const ChatCompletions = require("./chat-completions");
+const { normalizeShortcut, SHORTCUT_FORMAT_HINT } = require("./commands");
 
 const base = "https://api.deepseek.com";
 const deepseekModels = [{ id: "deepseek-flash", audio: true }];
@@ -24,22 +25,11 @@ const openAliases = {
 };
 
 function normalizeChord(value) {
-  return value
-    .trim()
-    .toLowerCase()
-    .split("+")
-    .map((part) => {
-      const key = part.trim();
-      if (key === "cmd" || key === "command" || key === "super")
-        return "primary";
-      if (key === "option") return "alt";
-      if (key === "return") return "enter";
-      if (key === "esc") return "escape";
-      if (key === "del") return "delete";
-      if (key === "bs") return "backspace";
-      return key;
-    })
-    .join("+");
+  try {
+    return normalizeShortcut(value);
+  } catch {
+    return value.trim().toLowerCase();
+  }
 }
 
 const stopPattern =
@@ -122,7 +112,9 @@ class DeepSeek extends ChatCompletions {
   static endpoint = base + "/chat/completions";
   static transcribeStatus = "Transcribing with DeepSeek…";
   static extraInstructions =
-    "Voice transcripts may contain Chinese/English homophone errors (e.g. 「立不立」≈「哔哩哔哩/B站」, 「绘画」≈「会话」). Always ground ambiguous words against visible app names, browser tabs, window titles, and on-screen text first. Coordinates (0,0) start at the very top-left of the full screen including the macOS menu bar, and (1000,1000) is the bottom-right including the Dock; aim at the exact visual center of the target button/tab/row (account for the top menu bar height so you do not click above the target). To switch to or focus a known app, use the 'open' action directly instead of Spotlight (Cmd+Space) or blind clicking; to close/quit a known app, use the 'quit' action directly. Never call copy_region to inspect or zoom in on the screen (it only copies to the user's clipboard and never returns an image). Prefer visible UI clicks or standard app shortcuts over guessing system function keys (e.g. on macOS, organizing/tidying the desktop means using tidy_desktop or right-clicking an empty desktop area -> Use Stacks / Clean Up / Sort By, NOT primary+f3 which only shows the desktop temporarily). For open-ended or ambiguous tasks (such as organizing files or cleaning up), either apply the simplest reversible built-in action directly or briefly state a brief plan and ask the user to confirm instead of looping blindly. When calling the desktop tool, always include a brief human-friendly 'doing' (what you are doing right now in the user's language, without coordinates or key names) and optional 'next' (what needs to happen next). For routine UI actions (closing a tab or window, clicking, scrolling, searching, switching apps), act directly via desktop tool without asking unnecessary confirmation when a clear matching target is visible on screen. Only ask confirmation for irreversible actions (sending messages/emails, purchasing, permanently deleting files).";
+    "Voice transcripts may contain Chinese/English homophone errors (e.g. 「立不立」≈「哔哩哔哩/B站」, 「绘画」≈「会话」). Always ground ambiguous words against visible app names, browser tabs, window titles, and on-screen text first. Coordinates (0,0) start at the very top-left of the full screen including the macOS menu bar, and (1000,1000) is the bottom-right including the Dock; aim at the exact visual center of the target button/tab/row (account for the top menu bar height so you do not click above the target). To switch to or focus a known app, use the 'open' action directly instead of Spotlight (Cmd+Space) or blind clicking; to close/quit a known app, use the 'quit' action directly. Never call copy_region to inspect or zoom in on the screen (it only copies to the user's clipboard and never returns an image). Prefer visible UI clicks or standard app shortcuts over guessing system function keys (e.g. on macOS, organizing/tidying the desktop means using tidy_desktop or right-clicking an empty desktop area -> Use Stacks / Clean Up / Sort By, NOT primary+f3 which only shows the desktop temporarily). For 'press' shortcuts, " +
+    SHORTCUT_FORMAT_HINT +
+    " For open-ended or ambiguous tasks (such as organizing files or cleaning up), either apply the simplest reversible built-in action directly or briefly state a brief plan and ask the user to confirm instead of looping blindly. When calling the desktop tool, always include a brief human-friendly 'doing' (what you are doing right now in the user's language, without coordinates or key names) and optional 'next' (what needs to happen next). For routine UI actions (closing a tab or window, clicking, scrolling, searching, switching apps), act directly via desktop tool without asking unnecessary confirmation when a clear matching target is visible on screen. Only ask confirmation for irreversible actions (sending messages/emails, purchasing, permanently deleting files).";
   static retryValidation = true;
   static guardBusySpeech = true;
   static draftShortcutMs = 300;

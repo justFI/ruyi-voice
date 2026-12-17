@@ -1,6 +1,7 @@
 // Linux input is deliberately unprivileged. Never interpolate a prompt into a shell.
 const { execFile, spawn } = require("node:child_process");
 const { homedir } = require("node:os");
+const { normalizeShortcut } = require("./commands");
 
 function run(file, args, stdin) {
   return new Promise((resolve, reject) => {
@@ -44,6 +45,8 @@ const symbols = {
   ",": "comma",
   ".": "period",
   "/": "slash",
+  "[": "bracketleft",
+  "]": "bracketright",
   f1: "F1",
   f2: "F2",
   f3: "F3",
@@ -65,10 +68,8 @@ const modifiers = {
   meta: "super",
 };
 function chord(value) {
-  const parts = value
-    .toLowerCase()
-    .split("+")
-    .map((s) => s.trim());
+  const normalized = normalizeShortcut(value, "linux");
+  const parts = normalized.split("+");
   const key = parts.pop();
   if (
     parts.length > 4 ||

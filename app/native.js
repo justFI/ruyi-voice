@@ -1,6 +1,7 @@
 // Bind once. No shell or helper process on the input path.
 const ffi = require("koffi");
 const { windowsTyping } = require("./input-guard");
+const { normalizeShortcut } = require("./commands");
 const mac = process.platform === "darwin";
 const keys = {
   enter: [36, 13],
@@ -154,10 +155,8 @@ function windows() {
 }
 const driver = mac ? quartz() : windows();
 driver.press = (value) => {
-  const chord = value
-    .toLowerCase()
-    .split("+")
-    .map((s) => s.trim());
+  const normalized = normalizeShortcut(value, process.platform);
+  const chord = normalized.split("+");
   const modifiers = {
     primary: 1 << 20,
     meta: 1 << 20,
