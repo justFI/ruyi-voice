@@ -90,6 +90,74 @@ function resolveModelsForProvider(id, config = {}, env = process.env) {
         : defaultModel,
   };
 }
+function effectiveProvider(config = {}, env = process.env) {
+  return config.provider || availableKey(config, env) || "trial";
+}
+function connectionRelevantChange(prev = {}, next = {}, env = process.env) {
+  const prevProvider = effectiveProvider(prev, env);
+  const nextProvider = effectiveProvider(next, env);
+  if (prevProvider !== nextProvider) return true;
+
+  const prevModels = resolveModelsForProvider(prevProvider, prev, env);
+  const nextModels = resolveModelsForProvider(nextProvider, next, env);
+  if (
+    prevModels.model !== nextModels.model ||
+    prevModels.chatModel !== nextModels.chatModel ||
+    prevModels.taskModel !== nextModels.taskModel
+  ) {
+    return true;
+  }
+
+  const slot = slots[nextProvider];
+  if (slot && (prev[slot] || "") !== (next[slot] || "")) return true;
+  if (
+    nextProvider === "magpie" &&
+    (prev.deepseekSecret || "") !== (next.deepseekSecret || "")
+  ) {
+    return true;
+  }
+
+  const normUrl = (url, fallback) =>
+    (typeof url === "string" && url.trim() ? url.trim() : fallback).replace(
+      /\/+$/,
+      "",
+    );
+  if (nextProvider === "custom") {
+    const fallback = "http://127.0.0.1:3425/v1";
+    if (normUrl(prev.customUrl, fallback) !== normUrl(next.customUrl, fallback))
+      return true;
+  }
+  if (nextProvider === "magpie") {
+    const fallback = env.MAGPIE_BASE_URL || "http://127.0.0.1:3425/v1";
+    if (normUrl(prev.magpieUrl, fallback) !== normUrl(next.magpieUrl, fallback))
+      return true;
+  }
+  if (nextProvider === "trial") {
+    const fallback = env.RUYI_TRIAL_URL || "https://ruyi-app.pages.dev/api";
+    if (normUrl(prev.trialUrl, fallback) !== normUrl(next.trialUrl, fallback))
+      return true;
+  }
+  if (nextProvider === "chatgpt" && (prev.speed || "") !== (next.speed || "")) {
+    return true;
+  }
+  if (nextProvider === "openrouter") {
+    const prevAudio =
+      prev.routerAudio ?? prevModels.model === defaults.openrouter;
+    const nextAudio =
+      next.routerAudio ?? nextModels.model === defaults.openrouter;
+    if (Boolean(prevAudio) !== Boolean(nextAudio)) return true;
+  }
+
+  return false;
+}
+function shouldStopOnSave(
+  prev = {},
+  next = {},
+  { busy = false, env = process.env } = {},
+) {
+  if (!busy) return true;
+  return connectionRelevantChange(prev, next, env);
+}
 function credentials(config, env = process.env) {
   return Object.fromEntries(
     Object.keys(slots).map((id) => [
@@ -273,6 +341,8 @@ module.exports = {
   availableKey,
   modelSettings,
   resolveModelsForProvider,
+  connectionRelevantChange,
+  shouldStopOnSave,
   credentials,
   readKey,
   saveConfig,

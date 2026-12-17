@@ -54,6 +54,7 @@ const {
   availableKey,
   modelSettings,
   resolveModelsForProvider,
+  shouldStopOnSave,
   credentials,
   readKey,
   saveConfig,
@@ -1061,7 +1062,8 @@ ipcMain.handle("getKey", (_, id) => {
     return shell.openExternal("https://platform.deepseek.com/api_keys");
 });
 ipcMain.handle("save", (_, prefs) => {
-  const next = saveConfig(config, prefs, safeStorage);
+  const prev = config;
+  const next = saveConfig(prev, prefs, safeStorage);
   if (prefs.provider === "openrouter") {
     const entry = routerList?.find((m) => m.id === prefs.model);
     next.routerAudio = entry?.audio ?? prefs.model === defaults.openrouter;
@@ -1070,7 +1072,17 @@ ipcMain.handle("save", (_, prefs) => {
   fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
   config = next;
   agent?.setPersonality(next.personality || "");
-  stop();
+  if (shouldStopOnSave(prev, next, { busy })) {
+    stop();
+  } else if (live) {
+    live.language = languageCode(next.language);
+    live.preferences = [
+      languageInstructions(next.language),
+      preferencesText(next),
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
   return settings();
 });
 ipcMain.on("resize", (_, h) => {
@@ -1083,6 +1095,9 @@ ipcMain.on("resize", (_, h) => {
     bar.setBounds({ ...bounds, y, width: 480, height });
 });
 ipcMain.on("stop", () => stop());
+ipcMain.on("settingsOpen", () => {
+  if (voice && !busy) stop();
+});
 ipcMain.on("hide", () => {
   stop();
   bar.hide();

@@ -94,7 +94,7 @@ function status(text) {
     refresh();
     return;
   }
-  $("response").hidden = false;
+  if ($("settings").hidden) $("response").hidden = false;
   $("answer").textContent =
     wording && text === "Listening…"
       ? wording.listening + "…"
@@ -106,7 +106,7 @@ function status(text) {
 function showReply(text) {
   activityText = "";
   hasReply = Boolean(text);
-  $("response").hidden = !text;
+  $("response").hidden = !text || !$("settings").hidden;
   $("answer").textContent =
     wording && text === "Done" ? wording.done : text || "";
   $("answer").scrollTop = $("answer").scrollHeight;
@@ -119,7 +119,7 @@ function addTrace(text) {
   item.textContent = text;
   list.append(item);
   while (list.childElementCount > 40) list.firstChild.remove();
-  list.hidden = false;
+  if ($("settings").hidden) list.hidden = false;
   list.scrollTop = list.scrollHeight;
 }
 function clearTrace() {
@@ -423,7 +423,7 @@ sky.on("ui", async (name, data) => {
       break;
     case "draft":
       $("draftText").textContent = data || "";
-      $("draft").hidden = !data;
+      $("draft").hidden = !data || !$("settings").hidden;
       break;
     case "trace":
       addTrace(data);

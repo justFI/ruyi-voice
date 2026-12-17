@@ -596,11 +596,15 @@ function closeSettings() {
   $("settings").hidden = true;
   $("command").hidden = false;
   $("identity").hidden = !prefs?.onboarded;
+  $("response").hidden = !$("answer").textContent;
+  $("trace").hidden = !$("trace").childElementCount;
+  $("draft").hidden = !$("draftText").textContent;
   $("key").value = "";
+  refresh();
   input.focus();
 }
 async function openSettings(saved, reconnect = false) {
-  sky.send("stop");
+  sky.send("settingsOpen");
   prefs = saved || (await sky.invoke("settings"));
   tested.clear();
   first = !prefs.onboarded;
@@ -610,8 +614,9 @@ async function openSettings(saved, reconnect = false) {
     : "Manage your connection, desktop access, and licenses.";
   $("command").hidden = $("identity").hidden = true;
   $("historyPanel").hidden = true;
+  $("response").hidden = true;
+  $("trace").hidden = true;
   $("draft").hidden = true;
-  clearTrace();
   $("settings").hidden = false;
   $("shortcut").textContent = prefs.shortcut;
   $("pointerMode").value = prefs.pointerMode;
