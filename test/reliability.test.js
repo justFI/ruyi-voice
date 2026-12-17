@@ -184,3 +184,26 @@ test("DeepSeek warns on repeated clicks and aborts on 5th consecutive click", as
   assert.match(toolFeedbacks[2], /请勿继续重复点击同一位置/);
   assert.match(errors[0], /重复点击同一位置/);
 });
+
+test("function keys f1-f12 are supported in shortcuts, linux chords, and native key map", () => {
+  const { chord } = require("../app/linux");
+  assert.deepEqual(local("press primary+f3", "en"), {
+    action: "press",
+    text: "primary+f3",
+  });
+  assert.deepEqual(local("press f12", "en"), {
+    action: "press",
+    text: "f12",
+  });
+  assert.deepEqual(chord("primary+f3"), { mods: ["ctrl"], key: "F3" });
+  assert.deepEqual(chord("f12"), { mods: [], key: "F12" });
+
+  if (process.platform === "darwin" || process.platform === "win32") {
+    const { keys } = require("../app/native");
+    for (let i = 1; i <= 12; i++) {
+      const entry = keys["f" + i];
+      assert.ok(Array.isArray(entry) && entry.length === 2, `f${i} missing`);
+      assert.equal(entry[1], 111 + i, `f${i} Windows VK`);
+    }
+  }
+});
