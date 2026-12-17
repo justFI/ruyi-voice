@@ -210,6 +210,8 @@ function formatStep(s) {
       return "正在打开 " + s.text;
     case "quit":
       return "正在退出 " + s.text;
+    case "tidy_desktop":
+      return "正在按类型整理桌面图标";
     case "click":
       return "正在点击目标位置";
     case "double_click":
@@ -611,6 +613,20 @@ async function frontmostApp() {
     return "";
   }
 }
+async function tidyDesktop() {
+  if (mac) {
+    await promisify(execFile)(
+      "/usr/bin/osascript",
+      [
+        "-e",
+        'tell application "Finder" to set arrangement of icon view options of window of desktop to arranged by kind',
+      ],
+      { timeout: 5000 },
+    );
+    return "已将桌面图标按类型整理对齐。如需将桌面文件按文件夹分类归档，请直接告诉我归类规则。";
+  }
+  return "请告诉我希望按什么规则整理桌面文件。";
+}
 async function quitProgram(name) {
   const entry = programs[name];
   if (!entry) throw Error("Unsupported app: " + name);
@@ -677,7 +693,17 @@ async function act(steps, localOnly = false, quiet = false) {
     if (token !== epoch) throw Error("Cancelled");
     const pointerInput = a.includes("click") || a === "scroll";
     let observed;
-    if (!["label", "line", "box", "open", "quit", "record"].includes(a))
+    if (
+      ![
+        "label",
+        "line",
+        "box",
+        "open",
+        "quit",
+        "tidy_desktop",
+        "record",
+      ].includes(a)
+    )
       observed = await check();
     if (!quiet) {
       const label = formatStep(s);
@@ -722,6 +748,10 @@ async function act(steps, localOnly = false, quiet = false) {
     if (a === "quit") {
       result = await quitProgram(s.text);
       if (!localOnly) await delay(220);
+      continue;
+    }
+    if (a === "tidy_desktop") {
+      result = await tidyDesktop();
       continue;
     }
     if (a === "wait") {
@@ -1128,9 +1158,14 @@ async function runCommand(input, { source = "text", onStart } = {}) {
 
     if (step) {
       if (
-        !["label", "open", "quit", "record", "copy_region"].includes(
-          step.action,
-        )
+        ![
+          "label",
+          "open",
+          "quit",
+          "tidy_desktop",
+          "record",
+          "copy_region",
+        ].includes(step.action)
       )
         await delay(35);
       if (token !== epoch) return entry;

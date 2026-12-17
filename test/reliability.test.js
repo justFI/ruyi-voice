@@ -284,3 +284,78 @@ test("DeepSeek emits human-friendly doing/next progress traces instead of raw re
   assert.ok(!traces.some((t) => /响应 ·/.test(t)));
   assert.ok(!traces.some((t) => t.includes("重新查看屏幕")));
 });
+
+test("local fast path matches tidy desktop commands in Chinese and English", () => {
+  for (const phrase of [
+    "帮我整理桌面",
+    "帮我整理我的桌面",
+    "整理一下桌面",
+    "tidy desktop",
+    "organize my desktop",
+  ]) {
+    assert.deepEqual(local(phrase, "zh-CN"), { action: "tidy_desktop" });
+  }
+  assert.deepEqual(validate([{ action: "tidy_desktop" }]), [
+    { action: "tidy_desktop" },
+  ]);
+});
+
+test("DeepSeek warns and aborts on repeated identical non-click actions", async () => {
+  const errors = [];
+  const toolFeedbacks = [];
+  let round = 0;
+
+  const client = new DeepSeek(
+    "sk-test",
+    {
+      model: "deepseek-flash",
+      preferences: "",
+      language: "zh-Hans",
+      arm() {},
+      cancel() {},
+      frame: async () => "data:image/jpeg;base64,ZmFrZQ==",
+      act: async () => "Executed",
+      done: () => {},
+      error: (msg) => errors.push(msg),
+      status: () => {},
+      trace: () => {},
+    },
+    async (_, init) => {
+      round++;
+      const parsed = JSON.parse(init.body);
+      const lastTool = [...parsed.messages]
+        .reverse()
+        .find((m) => m.role === "tool");
+      if (lastTool) toolFeedbacks.push(lastTool.content);
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                tool_calls: [
+                  {
+                    id: "call_" + round,
+                    type: "function",
+                    function: {
+                      name: "desktop",
+                      arguments: JSON.stringify({
+                        steps: [{ action: "open", text: "files" }],
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    },
+  );
+
+  await client.ask("整理一下");
+  assert.equal(round, 5);
+  assert.match(toolFeedbacks[2], /连续执行相同的操作多次/);
+  assert.match(errors[0], /避免兜圈/);
+});

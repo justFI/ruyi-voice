@@ -410,7 +410,9 @@ class ChatCompletions {
       let consecutiveWaits = 0;
       let lastClickKey = "";
       let repeatClickCount = 0;
-      const maxActionRounds = this.constructor.maxActionRounds ?? 60;
+      let lastStepSig = "";
+      let repeatStepCount = 0;
+      const maxActionRounds = this.constructor.maxActionRounds ?? 25;
       const maxWaitRounds = this.constructor.maxWaitRounds ?? 60;
       const waitBackoff = [0.5, 1.5, 3, 5];
       for (
@@ -588,6 +590,23 @@ class ChatCompletions {
           } else if (!pureWait) {
             lastClickKey = "";
             repeatClickCount = 0;
+          }
+          if (!pureWait) {
+            const sig = JSON.stringify(steps);
+            if (sig === lastStepSig) repeatStepCount++;
+            else {
+              lastStepSig = sig;
+              repeatStepCount = 0;
+            }
+            if (repeatStepCount >= 4) {
+              throw Error(
+                "检测到连续重复相同操作仍无进展，已自动停止以避免兜圈。",
+              );
+            }
+            if (!repeatHint && repeatStepCount >= 2) {
+              repeatHint =
+                "\n[提示：你已连续执行相同的操作多次，若界面仍未推进，请换一种方法或直接向用户说明情况并询问下一步。]";
+            }
           }
           if (doing) {
             this.status(doing);

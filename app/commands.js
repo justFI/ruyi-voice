@@ -122,12 +122,26 @@ function local(input, language, platform = process.platform) {
     const appKey = resolveAppKey(enQuit[1], language);
     if (appKey) return { action: "quit", text: appKey };
   }
+  if (
+    /^(?:please\s+)?(?:tidy|clean\s*up|organize|sort)\s+(?:my\s+)?desktop$/.test(
+      text,
+    )
+  ) {
+    return { action: "tidy_desktop" };
+  }
   if (!language || language === "auto" || language.startsWith("zh")) {
     const zhOpen = /^打开\s*([^\s。.!！?？]+?)(?:文件夹)?[。.!！?？]*$/.exec(
       text,
     );
     if (zhOpen && Object.hasOwn(zhApps, zhOpen[1]))
       return { action: "open", text: zhApps[zhOpen[1]] };
+    if (
+      /^(?:请|帮我|麻烦)?(?:整理|收拾|清理)(?:一下|下)?(?:我的)?桌面[。.!！?？]*$/.test(
+        input.trim(),
+      )
+    ) {
+      return { action: "tidy_desktop" };
+    }
     const zhQuit =
       /^(?:请|帮我|麻烦)?(?:关闭|关掉|退出)(?:一下)?\s*(.+?)[。.!！?？]*$/.exec(
         input.trim(),
@@ -178,6 +192,7 @@ class LocalCommands {
 const actions = [
   "open",
   "quit",
+  "tidy_desktop",
   "move",
   "click",
   "double_click",
