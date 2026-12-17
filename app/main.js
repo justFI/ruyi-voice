@@ -74,6 +74,11 @@ const {
   alignWindowsPointer,
 } = require("./input-guard");
 const { mapNormalizedPoint, displayForCapture } = require("./coordinates");
+const {
+  DisplayTracker,
+  matchCaptureSource,
+  formatDisplaysSummary,
+} = require("./displays");
 const { SelfKeyGuard } = require("./key-guard");
 const {
   createControlServer,
@@ -128,6 +133,7 @@ async function account(login) {
 ipcMain.handle("account", (_, login) => account(login));
 const shortcuts = new LocalCommands();
 const keyGuard = new SelfKeyGuard();
+const displayTracker = new DisplayTracker();
 const linux = process.platform === "linux";
 const driver = linux ? require("./linux").linux() : require("./native");
 // Keep overlay bounds and input transparency under XWayland. Hyprland handles
@@ -146,6 +152,7 @@ let bar,
   idleTimer,
   clearMarks,
   capturedDisplayId = null,
+  desiredDisplayId = null,
   lastFrameSize = null;
 let config = {},
   configPath,
@@ -218,6 +225,8 @@ function formatStep(s) {
       return "正在退出 " + s.text;
     case "tidy_desktop":
       return "正在按类型整理桌面图标";
+    case "switch_display":
+      return "正在切换屏幕视角";
     case "click":
       return "正在点击目标位置";
     case "double_click":
@@ -254,7 +263,11 @@ function formatStep(s) {
 }
 const primary = () => screen.getPrimaryDisplay();
 const targetDisplay = () =>
-  displayForCapture(screen.getAllDisplays(), capturedDisplayId, primary());
+  displayForCapture(
+    screen.getAllDisplays(),
+    capturedDisplayId || desiredDisplayId,
+    primary(),
+  );
 const apiKey = () => readKey(provider(), config, safeStorage);
 const permissionState = () =>
   permissions(process.platform, systemPreferences, driver.hypr);
@@ -482,6 +495,7 @@ function cancel() {
 }
 function stop(message = "") {
   shortcuts.reset();
+  displayTracker.reset();
   clearTimeout(idleTimer);
   finishHistory(
     !message || /停止|Paused|Cancelled/i.test(message) ? "stopped" : "error",
@@ -507,6 +521,7 @@ function listeningTip() {
     : "Ruyi · Listening";
 }
 function finish(message) {
+  displayTracker.reset();
   visibility?.restore();
   tray?.setToolTip(voice ? listeningTip() : "Ruyi");
   disarm();
@@ -583,6 +598,19 @@ async function media(kind, arg) {
   }
   return res;
 }
+function syncOverlayBounds(bounds) {
+  if (!overlay || overlay.isDestroyed() || !bounds?.width || !bounds?.height)
+    return;
+  const cur = overlay.getBounds();
+  if (
+    cur.x !== bounds.x ||
+    cur.y !== bounds.y ||
+    cur.width !== bounds.width ||
+    cur.height !== bounds.height
+  ) {
+    overlay.setBounds(bounds);
+  }
+}
 function ripple(point, bounds) {
   if (!overlay || overlay.isDestroyed() || !bounds?.width || !bounds?.height)
     return;
@@ -594,7 +622,7 @@ function ripple(point, bounds) {
     0,
     Math.min(1000, ((point.y - bounds.y) / bounds.height) * 1000),
   );
-  if (!overlay.isVisible()) overlay.setBounds(bounds);
+  syncOverlayBounds(bounds);
   overlay.showInactive();
   overlay.webContents.send("mark", { action: "ripple", x, y });
   clearTimeout(clearMarks);
@@ -603,8 +631,8 @@ function ripple(point, bounds) {
     overlay.webContents.send("clear");
   }, 520);
 }
-function mark(s) {
-  if (!overlay.isVisible()) overlay.setBounds(bounds);
+function mark(s, bounds) {
+  syncOverlayBounds(bounds || targetDisplay().bounds);
   overlay.showInactive();
   overlay.webContents.send("mark", s);
   clearTimeout(clearMarks);
@@ -613,25 +641,77 @@ function mark(s) {
     overlay.webContents.send("clear");
   }, 7000);
 }
-async function frontmostApp() {
-  if (!mac) return "";
+async function frontmostAppInfo() {
+  if (!mac) return { name: "", pid: 0 };
   try {
     const exec = promisify(execFile);
     const { stdout: front } = await exec("/usr/bin/lsappinfo", ["front"], {
       timeout: 400,
     });
     const asn = front.trim();
-    if (!asn) return "";
+    if (!asn) return { name: "", pid: 0 };
     const { stdout: info } = await exec(
       "/usr/bin/lsappinfo",
-      ["info", "-only", "name", asn],
+      ["info", "-only", "name,pid", asn],
       { timeout: 400 },
     );
-    const match = /"([^"]+)"/.exec(info);
-    return match ? match[1] : "";
+    const nameMatch = /^"([^"]+)"/.exec(info.trim());
+    const name = nameMatch ? nameMatch[1] : "";
+    const pidMatch = /\bpid\s*=\s*(\d+)/.exec(info);
+    const pid = pidMatch ? Number(pidMatch[1]) : 0;
+    return { name, pid };
   } catch {
-    return "";
+    return { name: "", pid: 0 };
   }
+}
+async function frontmostApp() {
+  return (await frontmostAppInfo()).name;
+}
+function safeWindows() {
+  try {
+    return typeof driver.windows === "function" ? driver.windows() : [];
+  } catch {
+    return [];
+  }
+}
+async function resolveCaptureDisplay() {
+  const prim = primary();
+  if (driver.hypr) return { display: prim, needsSwitch: false };
+  const displays = screen.getAllDisplays();
+  if (displays.length <= 1) {
+    desiredDisplayId = String(prim.id);
+    return { display: prim, needsSwitch: false };
+  }
+  const { name: frontAppName, pid: frontAppPid } = await frontmostAppInfo();
+  const windows = safeWindows();
+  const cursorPoint = cursor();
+  const { display } = displayTracker.resolveTargetDisplay({
+    displays,
+    primaryDisplay: prim,
+    windows,
+    frontAppName,
+    frontAppPid,
+    cursorPoint,
+  });
+  const target = display || prim;
+  const nextId = String(target.id);
+  const needsSwitch =
+    capturedDisplayId != null && String(capturedDisplayId) !== nextId;
+  desiredDisplayId = nextId;
+  syncOverlayBounds(target.bounds);
+  return { display: target, needsSwitch };
+}
+function getDisplayContextSummary() {
+  if (driver.hypr) return "";
+  const displays = screen.getAllDisplays();
+  if (displays.length <= 1) return "";
+  const prim = primary();
+  return formatDisplaysSummary({
+    displays,
+    primaryDisplay: prim,
+    activeDisplayId: capturedDisplayId || desiredDisplayId || prim.id,
+    windows: safeWindows(),
+  });
 }
 async function tidyDesktop() {
   if (mac) {
@@ -721,6 +801,7 @@ async function act(steps, localOnly = false, quiet = false) {
         "open",
         "quit",
         "tidy_desktop",
+        "switch_display",
         "record",
       ].includes(a)
     )
@@ -731,7 +812,7 @@ async function act(steps, localOnly = false, quiet = false) {
       trace(label);
     }
     if (["label", "box", "line"].includes(a)) {
-      mark(s);
+      mark(s, bounds);
       continue;
     }
     if (a === "copy_region") {
@@ -772,6 +853,31 @@ async function act(steps, localOnly = false, quiet = false) {
     }
     if (a === "tidy_desktop") {
       result = await tidyDesktop();
+      continue;
+    }
+    if (a === "switch_display") {
+      const displays = screen.getAllDisplays();
+      const prim = primary();
+      const { name: frontAppName } = await frontmostAppInfo();
+      const {
+        display: nextDisplay,
+        index,
+        total,
+      } = displayTracker.switchTo(s.text, {
+        displays,
+        primaryDisplay: prim,
+        currentDisplayId: capturedDisplayId || desiredDisplayId || prim.id,
+        frontAppName,
+      });
+      desiredDisplayId = String(nextDisplay.id);
+      if (String(capturedDisplayId) !== desiredDisplayId) {
+        ui("release");
+        capturedDisplayId = null;
+        lastFrameSize = null;
+      }
+      syncOverlayBounds(nextDisplay.bounds);
+      const b = nextDisplay.bounds;
+      result = `Switched to Display ${index}/${total} (${b.width}x${b.height} at ${b.x},${b.y})`;
       continue;
     }
     if (a === "wait") {
@@ -963,6 +1069,7 @@ function connect() {
     shortcuts,
     act,
     activeApp: frontmostApp,
+    screenContext: getDisplayContextSummary,
     trace,
     traceClear,
     activity,
@@ -995,7 +1102,16 @@ function connect() {
       if (background !== true) prepare();
       await settled;
       if (token !== epoch) return "";
-      const img = await media("frame");
+      let switchDisplay = false;
+      if (background !== true && !driver.hypr) {
+        const resolved = await resolveCaptureDisplay();
+        if (token !== epoch) return "";
+        switchDisplay = resolved.needsSwitch;
+      }
+      const img = await media(
+        "frame",
+        switchDisplay ? { switchDisplay: true } : undefined,
+      );
       if (token === epoch && background !== true) visibility?.restore();
       return img;
     },
@@ -1390,12 +1506,17 @@ else
             types: ["screen"],
             thumbnailSize: { width: 0, height: 0 },
           });
-          const current = primary();
-          const video =
-            sources.find((s) => s.display_id === String(current.id)) ||
-            (sources.length === 1 ? sources[0] : null);
-          capturedDisplayId = video?.display_id || current.id;
+          const prim = primary();
+          const targetId = desiredDisplayId || String(prim.id);
+          const video = matchCaptureSource(sources, targetId, prim.id);
+          capturedDisplayId = video?.display_id || targetId;
           lastFrameSize = null;
+          const activeDisp = displayForCapture(
+            screen.getAllDisplays(),
+            capturedDisplayId,
+            prim,
+          );
+          if (activeDisp) syncOverlayBounds(activeDisp.bounds);
           callback(video ? { video } : {});
         } catch {
           callback({});
@@ -1519,7 +1640,9 @@ else
       } else show();
     });
     const onDisplayChange = () => {
+      displayTracker.reset();
       capturedDisplayId = null;
+      desiredDisplayId = null;
       lastFrameSize = null;
       ui("release");
       if (!overlay.isDestroyed()) overlay.setBounds(primary().bounds);

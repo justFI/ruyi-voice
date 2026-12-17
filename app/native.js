@@ -55,7 +55,16 @@ function quartz() {
   const lib = ffi.load(
     "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
   );
+  const cf = ffi.load(
+    "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+  );
   const point = ffi.struct("SkyPoint", { x: "double", y: "double" });
+  const rectStruct = ffi.struct("SkyCGRect", {
+    x: "double",
+    y: "double",
+    width: "double",
+    height: "double",
+  });
   const mouse = lib.func("CGEventCreateMouseEvent", "void *", [
     "void *",
     "int",
@@ -80,12 +89,85 @@ function quartz() {
   const idle = lib.func(
     "double CGEventSourceSecondsSinceLastEventType(int, uint32_t)",
   );
+  const copyWindowInfo = lib.func(
+    "void *CGWindowListCopyWindowInfo(uint32_t, uint32_t)",
+  );
+  const rectFromDict = lib.func(
+    "bool CGRectMakeWithDictionaryRepresentation(void *, _Out_ SkyCGRect *)",
+  );
+  const arrayCount = cf.func("long CFArrayGetCount(void *)");
+  const arrayAt = cf.func("void *CFArrayGetValueAtIndex(void *, long)");
+  const dictGet = cf.func("void *CFDictionaryGetValue(void *, void *)");
+  const strCreate = cf.func(
+    "void *CFStringCreateWithCString(void *, const char *, uint32_t)",
+  );
+  const strGet = cf.func(
+    "bool CFStringGetCString(void *, _Out_ uint8_t *, long, uint32_t)",
+  );
+  const numGet = cf.func("bool CFNumberGetValue(void *, int, _Out_ int32_t *)");
+  const kUTF8 = 0x08000100;
+  const kInt32 = 3;
+  const kOwner = strCreate(null, "kCGWindowOwnerName", kUTF8);
+  const kPid = strCreate(null, "kCGWindowOwnerPID", kUTF8);
+  const kLayer = strCreate(null, "kCGWindowLayer", kUTF8);
+  const kBounds = strCreate(null, "kCGWindowBounds", kUTF8);
+  const strBuf = Buffer.alloc(256);
   const emit = (e) => {
     post(0, e);
     release(e);
   };
   return {
     typing: () => idle(1, 10) < 0.032,
+    windows() {
+      let arr = null;
+      try {
+        // kCGWindowListOptionOnScreenOnly (1) | kCGWindowListExcludeDesktopElements (16)
+        arr = copyWindowInfo(17, 0);
+        if (!arr) return [];
+        const count = arrayCount(arr);
+        const list = [];
+        const layerOut = [0];
+        const pidOut = [0];
+        for (let i = 0; i < count; i++) {
+          const dict = arrayAt(arr, i);
+          if (!dict) continue;
+          const layerRef = dictGet(dict, kLayer);
+          if (
+            !layerRef ||
+            !numGet(layerRef, kInt32, layerOut) ||
+            layerOut[0] !== 0
+          )
+            continue;
+          const boundsRef = dictGet(dict, kBounds);
+          const rect = {};
+          if (!boundsRef || !rectFromDict(boundsRef, rect)) continue;
+          if (rect.width < 40 || rect.height < 40) continue;
+          const pidRef = dictGet(dict, kPid);
+          const pid = pidRef && numGet(pidRef, kInt32, pidOut) ? pidOut[0] : 0;
+          const ownerRef = dictGet(dict, kOwner);
+          let owner = "";
+          if (ownerRef && strGet(ownerRef, strBuf, strBuf.length, kUTF8)) {
+            const nul = strBuf.indexOf(0);
+            owner = strBuf.toString("utf8", 0, nul >= 0 ? nul : strBuf.length);
+          }
+          list.push({
+            owner,
+            pid,
+            bounds: {
+              x: rect.x,
+              y: rect.y,
+              width: rect.width,
+              height: rect.height,
+            },
+          });
+        }
+        return list;
+      } catch {
+        return [];
+      } finally {
+        if (arr) release(arr);
+      }
+    },
     move: (p) => emit(mouse(null, 5, p, 0)),
     click(p, button, count) {
       const right = button === "right";
@@ -123,6 +205,15 @@ function windows() {
   const send = lib.func("uint32_t SendInput(uint32_t, const void *, int)");
   const active = lib.func("void *GetForegroundWindow()");
   const focus = lib.func("int SetForegroundWindow(void *)");
+  const winRectStruct = ffi.struct("SkyWinRect", {
+    left: "int32",
+    top: "int32",
+    right: "int32",
+    bottom: "int32",
+  });
+  const getWindowRect = lib.func(
+    "bool GetWindowRect(void *, _Out_ SkyWinRect *)",
+  );
   const held = lib.func("int16_t GetAsyncKeyState(int)");
   function key(code, down, unicode = false) {
     const b = Buffer.alloc(40);
@@ -134,6 +225,26 @@ function windows() {
   return {
     active,
     focus,
+    windows() {
+      try {
+        const hwnd = active();
+        if (!hwnd) return [];
+        const rect = {};
+        if (!getWindowRect(hwnd, rect)) return [];
+        const width = rect.right - rect.left;
+        const height = rect.bottom - rect.top;
+        if (width < 40 || height < 40) return [];
+        return [
+          {
+            owner: "",
+            pid: 0,
+            bounds: { x: rect.left, y: rect.top, width, height },
+          },
+        ];
+      } catch {
+        return [];
+      }
+    },
     typing: () => windowsTyping(held),
     move: (p) => {
       if (!move(p.x, p.y)) throw Error("Windows could not move the pointer.");

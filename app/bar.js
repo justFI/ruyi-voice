@@ -237,7 +237,12 @@ $("dismiss").onclick = () => {
 function release() {
   version++;
   if (recorder?.state === "recording") recorder.stop();
-  display?.getTracks().forEach((t) => t.stop());
+  if (display) {
+    display.getTracks().forEach((t) => {
+      t.onended = null;
+      t.stop();
+    });
+  }
   display = null;
   video.srcObject = null;
   frameCanvas.width = 0;
@@ -329,7 +334,12 @@ function capture() {
       throw Error("Cancelled");
     }
     display = s;
-    s.getVideoTracks()[0].onended = () => sky.send("stop");
+    const track = s.getVideoTracks()[0];
+    if (track) {
+      track.onended = () => {
+        if (display === s) sky.send("stop");
+      };
+    }
     video.srcObject = s;
     await video.play();
   })();
@@ -337,6 +347,7 @@ function capture() {
 }
 const frameCanvas = document.createElement("canvas");
 async function media(kind, arg) {
+  if (arg?.switchDisplay) release();
   await capture();
   if (kind === "record") {
     const parts = [];

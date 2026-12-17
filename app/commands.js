@@ -1,5 +1,6 @@
 const { quickCommand } = require("./languages");
 const { shortcut } = require("./shortcuts");
+const { parseDisplayTarget } = require("./displays");
 const folders = ["desktop", "downloads", "documents", "pictures", "videos"];
 const programs = {
   calendar: ["Calendar", "outlookcal:"],
@@ -367,6 +368,7 @@ const actions = [
   "open",
   "quit",
   "tidy_desktop",
+  "switch_display",
   "move",
   "click",
   "double_click",
@@ -386,7 +388,7 @@ const maxSteps = 8;
 const tool = {
   type: "function",
   name: "desktop",
-  description: `Perform 1–${maxSteps} ordered actions per call, including waits. All positions and dimensions use 0 to 1000 on each axis. Inspect the new screen before the next batch. Note: copy_region only copies a region to the user's clipboard and NEVER sends an image back to you—never use copy_region to zoom in or read text. Use 'open' or 'quit' directly for known apps. For 'press', ${SHORTCUT_FORMAT_HINT}`,
+  description: `Perform 1–${maxSteps} ordered actions per call, including waits. All positions and dimensions use 0 to 1000 on each axis. Inspect the new screen before the next batch. Note: copy_region only copies a region to the user's clipboard and NEVER sends an image back to you—never use copy_region to zoom in or read text. Use 'open' or 'quit' directly for known apps. On multi-display setups, use 'switch_display' with text ("1", "2", "next", "primary", "left", "right") to capture and control another monitor. For 'press', ${SHORTCUT_FORMAT_HINT}`,
   parameters: {
     type: "object",
     required: ["steps"],
@@ -417,7 +419,7 @@ const tool = {
             text: {
               type: "string",
               description:
-                "Literal typing, label, press shortcut (e.g. primary+l, ctrl+shift+tab, escape, f11), or app name: " +
+                "Literal typing, label, press shortcut (e.g. primary+l, ctrl+shift+tab, escape, f11), switch_display target (1, 2, next, primary, left, right), or app name: " +
                 appNames.join(", "),
             },
             dy: {
@@ -441,12 +443,19 @@ function validate(steps, platform = process.platform) {
     if (!s || !actions.includes(s.action)) throw Error("Unsupported action");
     const { action: a, x, y, w, h } = s;
     if (
-      ["open", "quit", "type", "press", "label"].includes(a) &&
+      ["open", "quit", "type", "press", "label", "switch_display"].includes(
+        a,
+      ) &&
       (typeof s.text !== "string" || !s.text || s.text.length > 5000)
     )
       throw Error("Invalid text");
     if (a === "press") {
       s.text = normalizeShortcut(s.text, platform);
+    }
+    if (a === "switch_display" && !parseDisplayTarget(s.text)) {
+      throw Error(
+        `Invalid display target "${s.text}". Use "1", "2", "primary", "secondary", "next", "left", "right", "up", or "down".`,
+      );
     }
     if (a === "open" && !appNames.includes(s.text))
       throw Error("Unsupported app");

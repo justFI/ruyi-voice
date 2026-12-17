@@ -191,20 +191,40 @@ class DeepSeek extends ChatCompletions {
       if (!raw || typeof raw !== "object") return raw;
       const step = { ...raw };
       if (
-        ["open", "quit", "type", "press", "label"].includes(step.action) &&
+        ["open", "quit", "type", "press", "label", "switch_display"].includes(
+          step.action,
+        ) &&
         (typeof step.text !== "string" || !step.text)
       ) {
-        const fallback = [
-          step.value,
-          step.key,
-          step.keys,
-          step.shortcut,
-          step.app,
-          step.name,
-          step.content,
-          step.label,
-        ].find((v) => typeof v === "string" && v.trim());
-        if (fallback) step.text = fallback;
+        if (step.action === "switch_display") {
+          const dispFallback = [
+            step.text,
+            step.display,
+            step.screen,
+            step.monitor,
+            step.target,
+            step.index,
+            step.direction,
+            step.value,
+          ].find(
+            (v) =>
+              (typeof v === "string" && v.trim()) ||
+              (typeof v === "number" && Number.isFinite(v)),
+          );
+          if (dispFallback != null) step.text = String(dispFallback).trim();
+        } else {
+          const fallback = [
+            step.value,
+            step.key,
+            step.keys,
+            step.shortcut,
+            step.app,
+            step.name,
+            step.content,
+            step.label,
+          ].find((v) => typeof v === "string" && v.trim());
+          if (fallback) step.text = fallback;
+        }
       }
       if (
         (step.action === "open" || step.action === "quit") &&

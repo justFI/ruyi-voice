@@ -557,17 +557,23 @@ class ChatCompletions {
           this.activeApp ? this.activeApp().catch(() => "") : "",
         ]);
         if (turn.signal.aborted) return;
+        const displayInfo = this.screenContext
+          ? await this.screenContext().catch(() => "")
+          : "";
+        const metaLines = [];
+        if (frontApp) metaLines.push(`Active frontmost app: ${frontApp}`);
+        if (displayInfo) metaLines.push(displayInfo);
         const content = [
           i
             ? {
                 type: "text",
-                text: frontApp
-                  ? `Updated screen after your actions. Active frontmost app: ${frontApp}`
+                text: metaLines.length
+                  ? `Updated screen after your actions. ${metaLines.join("\n")}`
                   : "Updated screen after your actions.",
               }
             : prompt,
-          ...(i === 0 && frontApp
-            ? [{ type: "text", text: `Active frontmost app: ${frontApp}` }]
+          ...(i === 0 && metaLines.length
+            ? [{ type: "text", text: metaLines.join("\n") }]
             : []),
           { type: "image_url", image_url: { url } },
         ];
