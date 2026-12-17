@@ -44,7 +44,7 @@ class LocalVision {
     Object.assign(this, callbacks);
     this.shortcuts ??= new LocalCommands();
     this.request = request;
-    this.history = [];
+    this.history = callbacks?.agent ? callbacks.agent.getHistory() : [];
     this.rate = 16000;
     this.speech = new Speech(
       () => {
@@ -192,11 +192,21 @@ class LocalVision {
         if (!Array.isArray(steps) || typeof answer !== "string")
           throw Error("Invalid model response.");
         if (!steps.length) {
-          this.history = [
-            ...this.history,
-            { role: "user", content: text },
-            { role: "assistant", content: answer },
-          ].slice(-8);
+          if (this.agent) {
+            this.agent.recordTurn({
+              userText: typeof text === "string" ? text : "",
+              assistantText: answer,
+              intent: "desktop_task",
+              toolUsed: i > 0,
+            });
+            this.history = this.agent.getHistory();
+          } else {
+            this.history = [
+              ...this.history,
+              { role: "user", content: text },
+              { role: "assistant", content: answer },
+            ].slice(-48);
+          }
           this.done(answer || "Done");
           return;
         }
@@ -224,7 +234,6 @@ class LocalVision {
   close() {
     this.round?.abort();
     this.speech.reset();
-    this.history = [];
   }
   fail(message) {
     this.close();

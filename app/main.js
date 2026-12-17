@@ -53,6 +53,7 @@ const {
 const {
   availableKey,
   modelSettings,
+  resolveModelsForProvider,
   credentials,
   readKey,
   saveConfig,
@@ -61,6 +62,7 @@ const {
   defaults,
   preferencesText,
 } = require("./providers");
+const { AgentRuntime } = require("./agent");
 const { Updates } = require("./updates");
 const { permissions, requestMicrophone } = require("./permissions");
 const { Visibility } = require("./visibility");
@@ -147,6 +149,7 @@ let config = {},
   historyPath,
   historyList = [],
   activeHistory = null,
+  agent = null,
   shortcut;
 const ui = (name, data) =>
   !bar.isDestroyed() && bar.webContents.send("ui", name, data);
@@ -290,6 +293,9 @@ function settings() {
     magpieUrl: config.magpieUrl || DEFAULT_MAGPIE_URL,
     defaults,
     models: modelSettings(config),
+    chatModels: config.chatModels || {},
+    taskModels: config.taskModels || {},
+    personality: config.personality || "",
     liveModels,
     credentials: credentials(config),
     language: languageCode(config.language),
@@ -903,10 +909,14 @@ function connect() {
       settled = delay(65);
     }
   }
+  const resolvedModels = resolveModelsForProvider(mode, config);
   return (live = new Client(key, {
     prepare,
     provider: mode,
-    model: modelSettings(config)[mode],
+    model: resolvedModels.model,
+    chatModel: resolvedModels.chatModel,
+    taskModel: resolvedModels.taskModel,
+    agent,
     customUrl: config.customUrl || DEFAULT_CUSTOM_URL,
     magpieUrl: config.magpieUrl || DEFAULT_MAGPIE_URL,
     getDeepSeekKey: () => readKey("deepseek", config, safeStorage) || "",
@@ -996,6 +1006,26 @@ ipcMain.handle("clearHistory", () => {
   saveHistory();
   return [];
 });
+ipcMain.handle("memories", () =>
+  agent
+    ? {
+        memories: agent.getMemories(),
+        profile: agent.getProfile(),
+        followups: agent.getFollowups(),
+      }
+    : { memories: [], profile: null, followups: [] },
+);
+ipcMain.handle("deleteMemory", (_, id) =>
+  agent ? agent.deleteMemory(id) : false,
+);
+ipcMain.handle("clearMemories", () => {
+  agent?.clearMemories();
+  return true;
+});
+ipcMain.handle("clearConversation", () => {
+  agent?.clearConversation();
+  return true;
+});
 ipcMain.handle("localModels", (_, id) => discover(id));
 ipcMain.handle("localGuide", () =>
   shell.openExternal(
@@ -1025,6 +1055,7 @@ ipcMain.handle("save", (_, prefs) => {
   }
   fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
   config = next;
+  agent?.setPersonality(next.personality || "");
   stop();
   return settings();
 });
@@ -1318,6 +1349,10 @@ else
         if (Array.isArray(saved)) historyList = saved.slice(0, 50);
       } catch {}
     }
+    agent = new AgentRuntime({
+      dataDir: app.getPath("userData"),
+      personality: config.personality || "",
+    });
     session.defaultSession.setDisplayMediaRequestHandler(
       async (req, callback) => {
         if (req.frame !== bar.webContents.mainFrame) return callback({});

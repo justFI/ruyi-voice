@@ -1,6 +1,9 @@
 const { Speech } = require("./speech");
-const { instructions } = require("./realtime");
 const { tool, validate, LocalCommands } = require("./commands");
+const { AgentRuntime } = require("./agent");
+
+const IDLE_NOISE_PATTERN =
+  /^(?:嗯+|啊+|哦+|呃+|唉+|哈+|ok|okay|uh+|um+|hmm+)$/i;
 
 class ChatCompletions {
   constructor(key, callbacks, request = fetch) {
@@ -8,7 +11,16 @@ class ChatCompletions {
     this.shortcuts ??= new LocalCommands();
     this.key = key;
     this.request = request;
-    this.history = [];
+    this.agent =
+      callbacks?.agent ||
+      new AgentRuntime({
+        storageDir: callbacks?.storageDir || null,
+        dataDir: callbacks?.dataDir || null,
+        personality: callbacks?.personality || "",
+        personalityPath: callbacks?.personalityPath || "",
+        maxRecentTurns: callbacks?.maxRecentTurns,
+      });
+    this.history = this.agent.getHistory();
     this.running = false;
     this.currentGoal = "";
     this.taskQueue = [];
@@ -52,6 +64,10 @@ class ChatCompletions {
       },
       this.rate,
     );
+  }
+  selectModel(intent) {
+    if (intent === "desktop_task") return this.taskModel || this.model;
+    return this.chatModel || this.model;
   }
   audio(data) {
     this.speech.push(data);
@@ -353,18 +369,29 @@ class ChatCompletions {
         text = await this.transcribe(audio, turn.signal);
         if (turn.signal.aborted) return;
         if (this.constructor.guardBusySpeech) {
-          const idleIntent =
-            !text || !text.trim()
-              ? "IGNORE"
-              : this.classifyBusySpeech
-                ? await this.classifyBusySpeech(text, "", turn.signal)
+          const cleanText = typeof text === "string" ? text.trim() : "";
+          const isIdleNoise =
+            !cleanText ||
+            cleanText.length <= 1 ||
+            IDLE_NOISE_PATTERN.test(cleanText);
+          let idleIntent = "IGNORE";
+          if (!isIdleNoise) {
+            const idleRoute = this.agent.classify(cleanText, {
+              language: this.language,
+            });
+            if (
+              idleRoute.intent === "chat" ||
+              idleRoute.intent === "memory_recall"
+            ) {
+              idleIntent = "CHAT";
+            } else {
+              idleIntent = this.classifyBusySpeech
+                ? await this.classifyBusySpeech(cleanText, "", turn.signal)
                 : "MODIFY";
-          if (turn.signal.aborted) return;
-          if (idleIntent === "IGNORE") {
-            this.activity?.("");
-            return;
+            }
           }
-          if (idleIntent === "STOP") {
+          if (turn.signal.aborted) return;
+          if (idleIntent === "IGNORE" || idleIntent === "STOP") {
             this.activity?.("");
             return;
           }
@@ -385,18 +412,91 @@ class ChatCompletions {
         }
         audio = null;
       }
+      const userText = typeof text === "string" ? text.trim() : "";
+      const prepared = this.agent.prepareTurn({
+        text: userText,
+        hasRawAudio: Boolean(audio),
+        language: this.language,
+        userPreferences: this.preferences,
+        extraDesktopInstructions: this.constructor.extraInstructions || "",
+        currentGoal: this.currentGoal,
+      });
+      const activeModel = this.selectModel(prepared.intent);
+
+      // Conversational / memory recall path: no screen capture and no desktop tools.
+      if (!prepared.needsScreen && !prepared.needsTools) {
+        const messages = [
+          { role: "system", content: prepared.systemPrompt },
+          ...prepared.historyMessages,
+          { role: "user", content: userText },
+        ];
+        this.status("Thinking…");
+        let message;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const baseOptions = this.options?.(prepared.intent) || {};
+          const requestOptions =
+            attempt > 0 && baseOptions.thinking
+              ? { ...baseOptions, thinking: { type: "disabled" } }
+              : baseOptions;
+          const res = await this.request(endpoint, {
+            method: "POST",
+            redirect: "error",
+            signal: AbortSignal.any([turn.signal, AbortSignal.timeout(90000)]),
+            headers: {
+              ...(this.key ? { Authorization: "Bearer " + this.key } : {}),
+              "Content-Type": "application/json",
+              ...this.constructor.headers,
+            },
+            body: JSON.stringify({
+              model: activeModel,
+              messages,
+              ...requestOptions,
+            }),
+          });
+          if (!res.ok)
+            throw Error(
+              {
+                401: "Check your " + label + " API key.",
+                402: label + " needs more credits.",
+                429: label + " rate limit reached. Try again shortly.",
+              }[res.status] ||
+                label +
+                  " returned " +
+                  res.status +
+                  ". Check model availability.",
+            );
+          message = (await res.json()).choices?.[0]?.message;
+          if (turn.signal.aborted) return;
+          if (!message) throw Error("No response from " + label + ".");
+          if (typeof message.content === "string" && message.content.trim()) {
+            break;
+          }
+          if (attempt < 2) {
+            this.trace?.("⏳ 正在重试连接模型…");
+          }
+        }
+        if (typeof message?.content !== "string" || !message.content.trim()) {
+          throw Error("No answer from this model.");
+        }
+        this.agent.recordTurn({
+          userText,
+          assistantText: message.content,
+          intent: prepared.intent,
+          toolUsed: false,
+        });
+        this.history = this.agent.getHistory();
+        this.done(message.content);
+        if (spoken && this.synthesize)
+          this.synthesize(message.content, turn.signal).catch(() => {});
+        return;
+      }
+
       const messages = [
         {
           role: "system",
-          content: [
-            instructions,
-            this.constructor.extraInstructions,
-            this.preferences,
-          ]
-            .filter(Boolean)
-            .join("\n"),
+          content: prepared.systemPrompt,
         },
-        ...this.history,
+        ...prepared.historyMessages,
       ];
       const prompt = audio
         ? {
@@ -446,7 +546,7 @@ class ChatCompletions {
         this.status("Thinking…");
         let message;
         for (let attempt = 0; attempt < 3; attempt++) {
-          const baseOptions = this.options?.() || {};
+          const baseOptions = this.options?.(prepared.intent) || {};
           const requestOptions =
             attempt > 0 && baseOptions.thinking
               ? { ...baseOptions, thinking: { type: "disabled" } }
@@ -461,7 +561,7 @@ class ChatCompletions {
               ...this.constructor.headers,
             },
             body: JSON.stringify({
-              model: this.model,
+              model: activeModel,
               messages,
               tools: [
                 {
@@ -504,11 +604,13 @@ class ChatCompletions {
         if (!message.tool_calls?.length) {
           if (typeof message.content !== "string" || !message.content.trim())
             throw Error("No answer from this model.");
-          this.history = [
-            ...this.history,
-            { role: "user", content: text || "Previous spoken request" },
-            { role: "assistant", content: message.content },
-          ].slice(-8);
+          this.agent.recordTurn({
+            userText,
+            assistantText: message.content,
+            intent: "desktop_task",
+            toolUsed: actionRounds > 0,
+          });
+          this.history = this.agent.getHistory();
           this.done(message.content);
           if (spoken && this.synthesize)
             this.synthesize(message.content, turn.signal).catch(() => {});
@@ -628,15 +730,15 @@ class ChatCompletions {
         content.pop();
         messages.push(message, ...toolReplies);
       }
-      this.history = [
-        ...this.history,
-        { role: "user", content: text || "Previous spoken request" },
-        {
-          role: "assistant",
-          content:
-            "任务已执行多步但尚未彻底完成，等待用户说「继续」后接着处理。",
-        },
-      ].slice(-8);
+      this.agent.recordTurn({
+        userText,
+        assistantText:
+          "任务已执行多步但尚未彻底完成，等待用户说「继续」后接着处理。",
+        intent: "desktop_task",
+        toolUsed: true,
+        taskFailed: true,
+      });
+      this.history = this.agent.getHistory();
       throw Error("已连续执行多步，已暂停。如需继续请直接说「继续」。");
     } catch (e) {
       if (!turn.signal.aborted) this.fail(e.message);
@@ -668,7 +770,6 @@ class ChatCompletions {
     this.running = false;
     this.currentGoal = "";
     this.speech.reset();
-    this.history = [];
   }
   fail(message) {
     this.close();

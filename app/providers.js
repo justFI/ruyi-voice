@@ -1,6 +1,6 @@
 const { languageCode } = require("./languages");
 const DEFAULT_PREFERENCES =
-  "你是我的个人 AI 助手。每次回复尽量简短：一般只说一句或一小段话，直接给结论，不要长篇大论、不要列清单、不要复述屏幕内容或执行过程。只有我明确要求详细说明时才展开。";
+  "日常聊天时自然口语、有观点、可以接梗，也可以自然联系我们之前聊过的事；执行桌面操作任务时简短干脆、直接给结果，不复述过程。";
 function preferencesText(config = {}) {
   const text =
     typeof config.preferences === "string" ? config.preferences.trim() : "";
@@ -68,6 +68,28 @@ function modelSettings(config, env = process.env) {
     ...config.models,
   };
 }
+function isValidModelId(id, model) {
+  if (typeof model !== "string" || !model.trim()) return false;
+  if (id === "studio") return Boolean(studioId(model));
+  if (id === "minicpm") return model === defaults.minicpm;
+  return /^[~@a-zA-Z0-9._:/-]{1,160}$/.test(model);
+}
+function resolveModelsForProvider(id, config = {}, env = process.env) {
+  const defaultModel = modelSettings(config, env)[id] || "";
+  const chatOverride = config.chatModels?.[id] || config.chatModel || "";
+  const taskOverride = config.taskModels?.[id] || config.taskModel || "";
+  return {
+    model: defaultModel,
+    chatModel:
+      typeof chatOverride === "string" && chatOverride.trim()
+        ? chatOverride.trim()
+        : defaultModel,
+    taskModel:
+      typeof taskOverride === "string" && taskOverride.trim()
+        ? taskOverride.trim()
+        : defaultModel,
+  };
+}
 function credentials(config, env = process.env) {
   return Object.fromEntries(
     Object.keys(slots).map((id) => [
@@ -127,7 +149,34 @@ function saveConfig(config, prefs, storage, env = process.env) {
     ...(typeof prefs.magpieUrl === "string"
       ? { magpieUrl: prefs.magpieUrl.trim().replace(/\/+$/, "").slice(0, 300) }
       : {}),
+    ...(typeof prefs.personality === "string"
+      ? { personality: prefs.personality.trim().slice(0, 6000) }
+      : {}),
   };
+  if (typeof prefs.chatModel === "string") {
+    const trimmed = prefs.chatModel.trim();
+    const chatModels = { ...(config.chatModels || {}) };
+    if (trimmed) {
+      if (!isValidModelId(id, trimmed))
+        throw Error("Choose a valid chat model.");
+      chatModels[id] = trimmed;
+    } else {
+      delete chatModels[id];
+    }
+    next.chatModels = chatModels;
+  }
+  if (typeof prefs.taskModel === "string") {
+    const trimmed = prefs.taskModel.trim();
+    const taskModels = { ...(config.taskModels || {}) };
+    if (trimmed) {
+      if (!isValidModelId(id, trimmed))
+        throw Error("Choose a valid task model.");
+      taskModels[id] = trimmed;
+    } else {
+      delete taskModels[id];
+    }
+    next.taskModels = taskModels;
+  }
   if (id === "magpie" && next.magpieUrl) {
     let validUrl = false;
     try {
@@ -223,6 +272,7 @@ function routerModels(data) {
 module.exports = {
   availableKey,
   modelSettings,
+  resolveModelsForProvider,
   credentials,
   readKey,
   saveConfig,
