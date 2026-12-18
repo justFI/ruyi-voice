@@ -298,6 +298,13 @@ function local(input, language, platform = process.platform) {
     if (appKey) return { action: "quit", text: appKey };
   }
   if (
+    /^(?:please\s+)?(?:close|clean\s*up|clear)\s+(?:inactive|unused|idle|other|extra)\s+(?:google\s+)?chrome\s+tabs$/.test(
+      text,
+    )
+  ) {
+    return { action: "close_chrome_tabs" };
+  }
+  if (
     /^(?:please\s+)?(?:tidy|clean\s*up|organize|sort)\s+(?:my\s+)?desktop$/.test(
       text,
     )
@@ -310,6 +317,13 @@ function local(input, language, platform = process.platform) {
     );
     if (zhOpen && Object.hasOwn(zhApps, zhOpen[1]))
       return { action: "open", text: zhApps[zhOpen[1]] };
+    if (
+      /^(?:请|帮我|麻烦)?(?:关闭|关掉|清理|整理)(?:一下|下)?\s*(?:google\s*)?chrome(?:\s*浏览器)?\s*(?:里|中)?(?:的)?\s*(?:不活跃|闲置|不用|多余|其他|其余)(?:的)?\s*标签页[。.!！?？]*$/i.test(
+        input.trim(),
+      )
+    ) {
+      return { action: "close_chrome_tabs" };
+    }
     if (
       /^(?:请|帮我|麻烦)?(?:整理|收拾|清理)(?:一下|下)?(?:我的)?桌面[。.!！?？]*$/.test(
         input.trim(),
@@ -368,6 +382,7 @@ const actions = [
   "open",
   "quit",
   "tidy_desktop",
+  "close_chrome_tabs",
   "switch_display",
   "move",
   "click",

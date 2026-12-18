@@ -411,3 +411,81 @@ test("ChatCompletions handles sync, throwing, and async screenContext callbacks 
     }
   }
 });
+
+test("local fast path matches close_chrome_tabs commands in Chinese and English", () => {
+  for (const phrase of [
+    "帮我清理 Chrome 不活跃的标签页",
+    "关闭 Chrome 多余的标签页",
+    "清理 chrome 浏览器闲置标签页",
+    "close inactive chrome tabs",
+    "clean up unused chrome tabs",
+  ]) {
+    assert.deepEqual(local(phrase, "zh-CN"), { action: "close_chrome_tabs" });
+  }
+  assert.deepEqual(validate([{ action: "close_chrome_tabs" }]), [
+    { action: "close_chrome_tabs" },
+  ]);
+});
+
+test("complex desktop tasks generate a 3-5 step plan before executing", async () => {
+  const traces = [];
+  const bodies = [];
+  const answers = [];
+  let calls = 0;
+
+  const client = new DeepSeek(
+    "sk-test",
+    {
+      model: "deepseek-flash",
+      preferences: "",
+      language: "zh-Hans",
+      arm() {},
+      cancel() {},
+      frame: async () => "data:image/jpeg;base64,ZmFrZQ==",
+      act: async () => "Executed",
+      done: (msg) => answers.push(msg),
+      error: (msg) => assert.fail("Unexpected error: " + msg),
+      status() {},
+      trace: (t) => traces.push(t),
+    },
+    async (_, init) => {
+      calls++;
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      if (calls === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  role: "assistant",
+                  content:
+                    "1. 打开访达中的下载目录\n2. 双击 Gemini 安装包\n3. 将应用拖入应用程序文件夹",
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            { message: { role: "assistant", content: "已按计划安装完成。" } },
+          ],
+        }),
+        { status: 200 },
+      );
+    },
+  );
+
+  await client.ask("我刚下载了 gemini app 帮我安装");
+  assert.deepEqual(answers, ["已按计划安装完成。"]);
+  assert.equal(calls, 2);
+  assert.equal(bodies[0].tools, undefined);
+  assert.ok(traces.some((t) => t.includes("📋 执行计划：")));
+  assert.match(
+    JSON.stringify(bodies[1].messages),
+    /Execution plan \(follow step by step\):/,
+  );
+});

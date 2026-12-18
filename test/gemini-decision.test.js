@@ -178,3 +178,94 @@ test("Magpie classifyBusySpeech prefers Decision 2 when Gemini key exists and fa
     "http://127.0.0.1:3425/v1/chat/completions",
   ]);
 });
+
+test("main loop uses Decision 2 for step progress assessment and injects guidance", async () => {
+  const seenUrls = [];
+  const chatBodies = [];
+  const answers = [];
+  let chatRound = 0;
+
+  const client = new Magpie(
+    "",
+    {
+      model: "cursor/gemini-4-hydrogen@300k",
+      magpieUrl: "http://127.0.0.1:3425/v1",
+      getGeminiKey: () => "AIzaLoopKey",
+      preferences: "",
+      language: "zh-Hans",
+      arm() {},
+      cancel() {},
+      status() {},
+      trace() {},
+      frame: async () => "data:image/jpeg;base64,ZmFrZQ==",
+      act: async () => "Executed",
+      done: (msg) => answers.push(msg),
+      error: (msg) => assert.fail("Unexpected error: " + msg),
+    },
+    async (url, init) => {
+      seenUrls.push(url);
+      if (url === DECISIONS_ENDPOINT) {
+        return new Response(
+          JSON.stringify({
+            answers: {
+              goal_status: { choice: "CONTINUE" },
+              next_action: { choice: "KEYBOARD_SHORTCUT" },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "http://127.0.0.1:3425/v1/chat/completions") {
+        chatRound++;
+        chatBodies.push(JSON.parse(init.body));
+        if (chatRound === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    role: "assistant",
+                    content: "",
+                    tool_calls: [
+                      {
+                        id: "call_1",
+                        type: "function",
+                        function: {
+                          name: "desktop",
+                          arguments: JSON.stringify({
+                            doing: "正在点击窗口",
+                            steps: [{ action: "click", x: 100, y: 100 }],
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { role: "assistant", content: "已完成。" } }],
+          }),
+          { status: 200 },
+        );
+      }
+      throw Error("Unexpected URL: " + url);
+    },
+  );
+
+  await client.ask("点击窗口并按下回车");
+  assert.deepEqual(answers, ["已完成。"]);
+  assert.deepEqual(seenUrls, [
+    "http://127.0.0.1:3425/v1/chat/completions",
+    DECISIONS_ENDPOINT,
+    "http://127.0.0.1:3425/v1/chat/completions",
+  ]);
+  assert.match(
+    JSON.stringify(chatBodies[1].messages),
+    /Decision 2 评估：状态=CONTINUE，建议动作=KEYBOARD_SHORTCUT/,
+  );
+});

@@ -6,6 +6,18 @@ const {
   SHORTCUT_FORMAT_HINT,
 } = require("./commands");
 const { AgentRuntime } = require("./agent");
+const { assessStepProgressWithDecision2 } = require("./gemini-decision");
+
+const COMPLEX_TASK_PATTERN =
+  /(?:安装|配置|归档|迁移|部署|install|setup|configure|migrate|and then)/i;
+
+function isComplexDesktopTask(text) {
+  return (
+    typeof text === "string" &&
+    text.trim().length >= 12 &&
+    COMPLEX_TASK_PATTERN.test(text)
+  );
+}
 
 const IDLE_NOISE_PATTERN =
   /^(?:嗯+|啊+|哦+|呃+|唉+|哈+|ok|okay|uh+|um+|hmm+)$/i;
@@ -541,6 +553,8 @@ class ChatCompletions {
       let repeatClickCount = 0;
       let lastStepSig = "";
       let repeatStepCount = 0;
+      let lastActionSummary = "";
+      let consecutiveStuck = 0;
       const maxActionRounds = this.constructor.maxActionRounds ?? 25;
       const maxWaitRounds = this.constructor.maxWaitRounds ?? 60;
       const waitBackoff = [0.5, 1.5, 3, 5];
@@ -569,6 +583,47 @@ class ChatCompletions {
         const metaLines = [];
         if (frontApp) metaLines.push(`Active frontmost app: ${frontApp}`);
         if (displayInfo) metaLines.push(displayInfo);
+        if (i === 0 && text && isComplexDesktopTask(text)) {
+          const plan = await this.planDesktopTask({
+            endpoint,
+            model: activeModel,
+            goal: text,
+            frameUrl: url,
+            metaLines,
+            signal: turn.signal,
+          }).catch(() => "");
+          if (turn.signal.aborted) return;
+          if (plan) {
+            this.trace?.("📋 执行计划：\n" + plan);
+            metaLines.push("Execution plan (follow step by step):\n" + plan);
+          }
+        }
+        if (i > 0) {
+          const geminiKey = this.getGeminiKey?.() || "";
+          if (geminiKey) {
+            const assessment = await assessStepProgressWithDecision2({
+              apiKey: geminiKey,
+              goal: text || "spoken command",
+              lastAction: lastActionSummary,
+              frameUrl: url,
+              request: this.request,
+              signal: turn.signal,
+            }).catch(() => null);
+            if (turn.signal.aborted) return;
+            if (assessment) {
+              if (assessment.goalStatus === "STUCK") consecutiveStuck++;
+              else consecutiveStuck = 0;
+              metaLines.push(
+                `[Decision 2 评估：状态=${assessment.goalStatus || "CONTINUE"}，建议动作=${assessment.nextAction || "UI_CLICK"}]`,
+              );
+              if (consecutiveStuck >= 2) {
+                metaLines.push(
+                  "[系统提示：快速评估显示连续两轮未推进，请更换操作方式（快捷键/内置动作/切换目标）或向用户说明卡点。]",
+                );
+              }
+            }
+          }
+        }
         const content = [
           i
             ? {
@@ -771,6 +826,7 @@ class ChatCompletions {
             continue;
           }
           if (turn.signal.aborted) return;
+          lastActionSummary = doing || steps.map((s) => s.action).join(", ");
           toolReplies.push({
             role: "tool",
             tool_call_id: call.id,
@@ -822,6 +878,54 @@ class ChatCompletions {
     this.running = false;
     this.currentGoal = "";
     this.speech.reset();
+  }
+  async planDesktopTask({
+    endpoint,
+    model,
+    goal,
+    frameUrl,
+    metaLines = [],
+    signal,
+  }) {
+    this.status("正在规划执行步骤…");
+    const res = await this.request(endpoint, {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+      headers: {
+        ...(this.key ? { Authorization: "Bearer " + this.key } : {}),
+        "Content-Type": "application/json",
+        ...this.constructor.headers,
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 220,
+        messages: [
+          {
+            role: "system",
+            content:
+              "你是桌面任务规划器。根据当前屏幕和用户目标，输出 3 到 5 步简洁的中文执行计划（每步一行，以 1. 2. 3. 开头，不调用工具，不输出坐标或废话）。",
+          },
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text:
+                  `任务目标：${goal}` +
+                  (metaLines.length ? `\n${metaLines.join("\n")}` : ""),
+              },
+              ...(frameUrl
+                ? [{ type: "image_url", image_url: { url: frameUrl } }]
+                : []),
+            ],
+          },
+        ],
+      }),
+    });
+    if (!res.ok) return "";
+    const content = (await res.json()).choices?.[0]?.message?.content;
+    return typeof content === "string" ? content.trim() : "";
   }
   fail(message) {
     this.close();

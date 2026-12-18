@@ -2,23 +2,29 @@ const DECISIONS_ENDPOINT =
   "https://generativelanguage.googleapis.com/v1beta/decisions";
 const DECISION_MODEL = "gemini-decision-2";
 const BUSY_SPEECH_OPTIONS = ["STOP", "MERGE", "QUEUE", "CONFLICT", "IGNORE"];
+const GOAL_STATUS_OPTIONS = ["DONE", "CONTINUE", "STUCK"];
+const NEXT_ACTION_OPTIONS = [
+  "UI_CLICK",
+  "KEYBOARD_SHORTCUT",
+  "APP_ACTION",
+  "WAIT",
+  "ASK_USER",
+];
 
 /**
- * Evaluates a closed-choice question using Google's Gemini Decisions API
- * (`gemini-decision-2`). Returns the top choice string or null if unavailable.
+ * Evaluates one or more closed-choice questions using Google's Gemini
+ * Decisions API (`gemini-decision-2`). Returns an answers map or null.
  */
-async function decideChoice({
+async function decideQuestions({
   apiKey,
   input,
-  instructions,
-  options,
-  questionId = "decision",
+  questions,
   request = fetch,
   signal,
   timeoutMs = 3000,
 } = {}) {
   const key = typeof apiKey === "string" ? apiKey.trim() : "";
-  if (!key || !Array.isArray(options) || options.length < 2) return null;
+  if (!key || !questions || typeof questions !== "object") return null;
 
   const signals = [AbortSignal.timeout(timeoutMs)];
   if (signal) signals.push(signal);
@@ -34,18 +40,45 @@ async function decideChoice({
     body: JSON.stringify({
       model: DECISION_MODEL,
       input,
-      questions: {
-        [questionId]: {
-          type: "choice",
-          instructions,
-          options,
-        },
-      },
+      questions,
     }),
   });
   if (!res.ok) return null;
   const data = await res.json();
-  const choice = data?.answers?.[questionId]?.choice;
+  return data?.answers && typeof data.answers === "object"
+    ? data.answers
+    : null;
+}
+
+/**
+ * Evaluates a single closed-choice question using Google's Gemini Decisions API.
+ */
+async function decideChoice({
+  apiKey,
+  input,
+  instructions,
+  options,
+  questionId = "decision",
+  request = fetch,
+  signal,
+  timeoutMs = 3000,
+} = {}) {
+  if (!Array.isArray(options) || options.length < 2) return null;
+  const answers = await decideQuestions({
+    apiKey,
+    input,
+    questions: {
+      [questionId]: {
+        type: "choice",
+        instructions,
+        options,
+      },
+    },
+    request,
+    signal,
+    timeoutMs,
+  });
+  const choice = answers?.[questionId]?.choice;
   return options.includes(choice) ? choice : null;
 }
 
@@ -79,10 +112,83 @@ async function classifyBusySpeechWithDecision2({
   });
 }
 
+function imagePartFromDataUrl(dataUrl) {
+  if (typeof dataUrl !== "string") return null;
+  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(dataUrl);
+  if (!match) return null;
+  return {
+    inline_data: {
+      mime_type: match[1],
+      data: match[2],
+    },
+  };
+}
+
+/**
+ * Evaluates current task progress & recommended next action category in the
+ * main vision loop using Gemini Decision 2.
+ */
+async function assessStepProgressWithDecision2({
+  apiKey,
+  goal,
+  lastAction = "",
+  frameUrl = "",
+  request = fetch,
+  signal,
+} = {}) {
+  const key = typeof apiKey === "string" ? apiKey.trim() : "";
+  if (!key || !goal) return null;
+
+  const textPart = {
+    text:
+      `User goal: ${goal}\n` +
+      (lastAction ? `Last action executed: ${lastAction}\n` : "") +
+      "Inspect the current screen and evaluate progress.",
+  };
+  const imgPart = imagePartFromDataUrl(frameUrl);
+  const input = imgPart ? [textPart, imgPart] : textPart.text;
+
+  const answers = await decideQuestions({
+    apiKey: key,
+    input,
+    questions: {
+      goal_status: {
+        type: "choice",
+        instructions:
+          "Has the user's goal already been completed on screen (DONE), is it progressing normally and needs more steps (CONTINUE), or does the last action appear stuck/unchanged (STUCK)?",
+        options: GOAL_STATUS_OPTIONS,
+      },
+      next_action: {
+        type: "choice",
+        instructions:
+          "If more steps are needed, which action category is best next: clicking a visible UI element (UI_CLICK), pressing a keyboard shortcut or typing (KEYBOARD_SHORTCUT), opening/quitting an app or built-in script (APP_ACTION), waiting for loading (WAIT), or asking the user (ASK_USER)?",
+        options: NEXT_ACTION_OPTIONS,
+      },
+    },
+    request,
+    signal,
+    timeoutMs: 3000,
+  });
+
+  if (!answers) return null;
+  const goalStatus = GOAL_STATUS_OPTIONS.includes(answers.goal_status?.choice)
+    ? answers.goal_status.choice
+    : null;
+  const nextAction = NEXT_ACTION_OPTIONS.includes(answers.next_action?.choice)
+    ? answers.next_action.choice
+    : null;
+  if (!goalStatus && !nextAction) return null;
+  return { goalStatus, nextAction };
+}
+
 module.exports = {
   DECISIONS_ENDPOINT,
   DECISION_MODEL,
   BUSY_SPEECH_OPTIONS,
+  GOAL_STATUS_OPTIONS,
+  NEXT_ACTION_OPTIONS,
+  decideQuestions,
   decideChoice,
   classifyBusySpeechWithDecision2,
+  assessStepProgressWithDecision2,
 };

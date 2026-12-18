@@ -225,6 +225,8 @@ function formatStep(s) {
       return "正在退出 " + s.text;
     case "tidy_desktop":
       return "正在按类型整理桌面图标";
+    case "close_chrome_tabs":
+      return "正在清理 Chrome 不活跃标签页";
     case "switch_display":
       return "正在切换屏幕视角";
     case "click":
@@ -713,6 +715,42 @@ function getDisplayContextSummary() {
     windows: safeWindows(),
   });
 }
+async function closeChromeTabs() {
+  if (!mac) {
+    return "当前仅在 macOS 上支持自动清理 Chrome 标签页。";
+  }
+  const script = `
+    const chrome = Application("Google Chrome");
+    if (!chrome.running()) {
+      JSON.stringify({ running: false, closed: 0, kept: 0 });
+    } else {
+      let closed = 0;
+      let kept = 0;
+      for (const win of chrome.windows()) {
+        const activeIdx = win.activeTabIndex();
+        const tabs = win.tabs();
+        for (let i = tabs.length - 1; i >= 0; i--) {
+          if (i + 1 === activeIdx) {
+            kept++;
+          } else {
+            tabs[i].close();
+            closed++;
+          }
+        }
+      }
+      JSON.stringify({ running: true, closed, kept });
+    }
+  `;
+  const { stdout } = await promisify(execFile)(
+    "/usr/bin/osascript",
+    ["-l", "JavaScript", "-e", script],
+    { timeout: 6000 },
+  );
+  const info = JSON.parse(stdout.trim());
+  if (!info.running) return "Chrome 当前未运行。";
+  if (!info.closed) return "Chrome 当前没有多余的不活跃标签页。";
+  return `已关闭 Chrome 中 ${info.closed} 个不活跃标签页，保留了 ${info.kept} 个当前活跃标签页。`;
+}
 async function tidyDesktop() {
   if (mac) {
     await promisify(execFile)(
@@ -801,6 +839,7 @@ async function act(steps, localOnly = false, quiet = false) {
         "open",
         "quit",
         "tidy_desktop",
+        "close_chrome_tabs",
         "switch_display",
         "record",
       ].includes(a)
@@ -853,6 +892,10 @@ async function act(steps, localOnly = false, quiet = false) {
     }
     if (a === "tidy_desktop") {
       result = await tidyDesktop();
+      continue;
+    }
+    if (a === "close_chrome_tabs") {
+      result = await closeChromeTabs();
       continue;
     }
     if (a === "switch_display") {
@@ -1340,6 +1383,7 @@ async function runCommand(input, { source = "text", onStart } = {}) {
           "open",
           "quit",
           "tidy_desktop",
+          "close_chrome_tabs",
           "record",
           "copy_region",
         ].includes(step.action)
