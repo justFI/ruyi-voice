@@ -1041,6 +1041,7 @@ function connect() {
     customUrl: config.customUrl || DEFAULT_CUSTOM_URL,
     magpieUrl: config.magpieUrl || DEFAULT_MAGPIE_URL,
     getDeepSeekKey: () => readKey("deepseek", config, safeStorage) || "",
+    getGeminiKey: () => readKey("gemini", config, safeStorage) || "",
     trialEndpoint: trialInfo.endpoint,
     trialDeviceId: trialInfo.deviceId,
     trialToken: config.trialToken || "",

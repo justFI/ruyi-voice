@@ -302,6 +302,31 @@ function saveConfig(config, prefs, storage, env = process.env) {
       throw Error("Enter your " + names[id] + " API key.");
     if (remove && !key) next.autoListen = false;
   }
+  if (prefs.removeGeminiKey && id !== "gemini") {
+    delete next.geminiSecret;
+  }
+  const extraGeminiKey =
+    typeof prefs.geminiKey === "string" ? prefs.geminiKey.trim() : "";
+  if (extraGeminiKey && id !== "gemini") {
+    if (env[variables.gemini]) {
+      throw Error("The environment key is active.");
+    }
+    if (extraGeminiKey.startsWith("sk-")) {
+      throw Error("Use a Gemini API key from Google AI Studio.");
+    }
+    if (
+      !storage.isEncryptionAvailable() ||
+      (typeof storage.getSelectedStorageBackend === "function" &&
+        storage.getSelectedStorageBackend() === "basic_text")
+    ) {
+      throw Error(
+        "Unlock the system key store or set " + variables.gemini + ".",
+      );
+    }
+    next.geminiSecret = storage
+      .encryptString(extraGeminiKey)
+      .toString("base64");
+  }
   return next;
 }
 function codexModels(data) {

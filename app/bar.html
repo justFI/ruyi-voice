@@ -290,6 +290,20 @@
               type="checkbox"
               id="automaticUpdates"
           /></label>
+          <label for="geminiDecisionKey"
+            >Gemini API Key (Fast Decision 2, optional)</label
+          >
+          <div class="row">
+            <input
+              id="geminiDecisionKey"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="AIza… (optional, enables 120ms routing)"
+            /><button type="button" id="removeGeminiDecisionKey" hidden>
+              Remove
+            </button>
+          </div>
           <label for="preferences">Custom instructions</label>
           <textarea
             id="preferences"

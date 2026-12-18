@@ -1,4 +1,5 @@
 const ChatCompletions = require("./chat-completions");
+const { classifyBusySpeechWithDecision2 } = require("./gemini-decision");
 const { normalizeShortcut, SHORTCUT_FORMAT_HINT } = require("./commands");
 
 const base = "https://api.deepseek.com";
@@ -178,6 +179,7 @@ class DeepSeek extends ChatCompletions {
       request: this.request,
       endpoint: DeepSeek.endpoint,
       key: this.key,
+      geminiKey: this.getGeminiKey?.() || "",
       model: this.model || "deepseek-flash",
       extraBody: { thinking: { type: "disabled" } },
       heard,
@@ -275,6 +277,7 @@ async function classifyBusySpeechWithModel({
   request,
   endpoint,
   key = "",
+  geminiKey = "",
   model,
   extraBody = {},
   heard,
@@ -287,6 +290,20 @@ async function classifyBusySpeechWithModel({
   if (conflictPattern.test(clean)) return "CONFLICT";
   if (goal && mergePattern.test(clean)) return "MERGE";
   if (!goal) return "CONFLICT";
+  if (geminiKey) {
+    try {
+      const verdict = await classifyBusySpeechWithDecision2({
+        apiKey: geminiKey,
+        heard: clean,
+        goal,
+        request,
+        signal,
+      });
+      if (verdict) return verdict;
+    } catch {
+      if (signal?.aborted) return "IGNORE";
+    }
+  }
   try {
     const res = await request(endpoint, {
       method: "POST",

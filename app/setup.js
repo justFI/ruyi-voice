@@ -48,6 +48,7 @@ let prefs,
   generation = 0,
   choices = [],
   remove = false,
+  removeGeminiKey = false,
   first = false,
   checking = false;
 const tested = new Set();
@@ -628,10 +629,27 @@ async function openSettings(saved, reconnect = false) {
   $("preferences").value = prefs.preferences;
   $("slow").checked = prefs.slow;
   $("autoListen").checked = prefs.autoListen;
+  const geminiCred = prefs.credentials?.gemini;
+  removeGeminiKey = false;
+  $("geminiDecisionKey").value = "";
+  $("geminiDecisionKey").disabled = Boolean(geminiCred?.env);
+  $("geminiDecisionKey").placeholder = geminiCred?.env
+    ? "Using " + geminiCred.env
+    : geminiCred?.saved
+      ? "Saved in your key store"
+      : "AIza… (optional, enables 120ms routing)";
+  $("removeGeminiDecisionKey").hidden =
+    !geminiCred?.saved || Boolean(geminiCred?.env);
   tabs("Connection");
   sky.send("resize", document.querySelector("main").offsetHeight + 32);
   await loadProvider(false, first || reconnect);
 }
+$("removeGeminiDecisionKey").onclick = () => {
+  removeGeminiKey = true;
+  $("geminiDecisionKey").value = "";
+  $("geminiDecisionKey").placeholder = "Will be removed when you save";
+  $("removeGeminiDecisionKey").hidden = true;
+};
 $("back").onclick = closeSettings;
 $("gear").onclick = () => openSettings();
 async function save(listen) {
@@ -675,6 +693,8 @@ async function save(listen) {
       speed: $("speed").value,
       key: cred ? $("key").value.trim() : "",
       remove,
+      geminiKey: $("geminiDecisionKey").value.trim(),
+      removeGeminiKey,
       preferences: $("preferences").value,
       trialUrl: $("trialUrl").value.trim(),
       customUrl: $("customUrl").value.trim(),

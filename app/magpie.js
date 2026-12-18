@@ -139,6 +139,7 @@ class Magpie extends ChatCompletions {
       request: this.request,
       endpoint: this.endpoint,
       key: "",
+      geminiKey: this.getGeminiKey?.() || "",
       model: this.model,
       heard,
       goal,
