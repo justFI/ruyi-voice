@@ -179,9 +179,10 @@ test("Magpie classifyBusySpeech prefers Decision 2 when Gemini key exists and fa
   ]);
 });
 
-test("main loop uses Decision 2 for step progress assessment and injects guidance", async () => {
+test("main loop uses Decision 2 on every round, emits trace receipts, and reports errors", async () => {
   const seenUrls = [];
   const chatBodies = [];
+  const traces = [];
   const answers = [];
   let chatRound = 0;
 
@@ -196,7 +197,7 @@ test("main loop uses Decision 2 for step progress assessment and injects guidanc
       arm() {},
       cancel() {},
       status() {},
-      trace() {},
+      trace: (t) => traces.push(t),
       frame: async () => "data:image/jpeg;base64,ZmFrZQ==",
       act: async () => "Executed",
       done: (msg) => answers.push(msg),
@@ -205,6 +206,17 @@ test("main loop uses Decision 2 for step progress assessment and injects guidanc
     async (url, init) => {
       seenUrls.push(url);
       if (url === DECISIONS_ENDPOINT) {
+        if (seenUrls.filter((u) => u === DECISIONS_ENDPOINT).length === 1) {
+          return new Response(
+            JSON.stringify({
+              answers: {
+                goal_status: { choice: "CONTINUE" },
+                next_action: { choice: "UI_CLICK" },
+              },
+            }),
+            { status: 200 },
+          );
+        }
         return new Response(
           JSON.stringify({
             answers: {
@@ -260,12 +272,58 @@ test("main loop uses Decision 2 for step progress assessment and injects guidanc
   await client.ask("点击窗口并按下回车");
   assert.deepEqual(answers, ["已完成。"]);
   assert.deepEqual(seenUrls, [
+    DECISIONS_ENDPOINT,
     "http://127.0.0.1:3425/v1/chat/completions",
     DECISIONS_ENDPOINT,
     "http://127.0.0.1:3425/v1/chat/completions",
   ]);
+  assert.ok(traces.includes("🧠 Decision 2：CONTINUE / UI_CLICK"));
+  assert.ok(traces.includes("🧠 Decision 2：CONTINUE / KEYBOARD_SHORTCUT"));
   assert.match(
     JSON.stringify(chatBodies[1].messages),
     /Decision 2 评估：状态=CONTINUE，建议动作=KEYBOARD_SHORTCUT/,
+  );
+
+  // Also verify failed Decision 2 emits visible trace instead of silent fallback
+  const errTraces = [];
+  const errAnswers = [];
+  const errClient = new Magpie(
+    "",
+    {
+      model: "cursor/gemini-4-hydrogen@300k",
+      magpieUrl: "http://127.0.0.1:3425/v1",
+      getGeminiKey: () => "AIzaBadKey",
+      preferences: "",
+      language: "zh-Hans",
+      arm() {},
+      cancel() {},
+      status() {},
+      trace: (t) => errTraces.push(t),
+      frame: async () => "data:image/jpeg;base64,ZmFrZQ==",
+      act: async () => "Executed",
+      done: (msg) => errAnswers.push(msg),
+      error: (msg) => assert.fail("Unexpected error: " + msg),
+    },
+    async (url) => {
+      if (url === DECISIONS_ENDPOINT) {
+        return new Response(
+          JSON.stringify({ error: { message: "API key not valid" } }),
+          { status: 400 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "已完成。" } }],
+        }),
+        { status: 200 },
+      );
+    },
+  );
+  await errClient.ask("点击窗口并按下回车");
+  assert.deepEqual(errAnswers, ["已完成。"]);
+  assert.ok(
+    errTraces.some((t) =>
+      t.includes("⚠️ Decision 2 未生效：HTTP 400: API key not valid"),
+    ),
   );
 });

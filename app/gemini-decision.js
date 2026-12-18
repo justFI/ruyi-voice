@@ -13,7 +13,8 @@ const NEXT_ACTION_OPTIONS = [
 
 /**
  * Evaluates one or more closed-choice questions using Google's Gemini
- * Decisions API (`gemini-decision-2`). Returns an answers map or null.
+ * Decisions API (`gemini-decision-2`). Returns `{ ok: true, answers }` or
+ * `{ ok: false, error }`.
  */
 async function decideQuestions({
   apiKey,
@@ -21,10 +22,12 @@ async function decideQuestions({
   questions,
   request = fetch,
   signal,
-  timeoutMs = 3000,
+  timeoutMs = 4000,
 } = {}) {
   const key = typeof apiKey === "string" ? apiKey.trim() : "";
-  if (!key || !questions || typeof questions !== "object") return null;
+  if (!key || !questions || typeof questions !== "object") {
+    return { ok: false, error: "Missing Gemini API key or questions." };
+  }
 
   const signals = [AbortSignal.timeout(timeoutMs)];
   if (signal) signals.push(signal);
@@ -43,11 +46,27 @@ async function decideQuestions({
       questions,
     }),
   });
-  if (!res.ok) return null;
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const text = await res.text();
+      if (text) {
+        try {
+          const parsed = JSON.parse(text);
+          const msg = parsed?.error?.message || parsed?.message;
+          if (msg) detail = `HTTP ${res.status}: ${String(msg).slice(0, 120)}`;
+        } catch {
+          detail = `HTTP ${res.status}: ${text.slice(0, 120)}`;
+        }
+      }
+    } catch {}
+    return { ok: false, error: detail };
+  }
   const data = await res.json();
-  return data?.answers && typeof data.answers === "object"
-    ? data.answers
-    : null;
+  if (!data?.answers || typeof data.answers !== "object") {
+    return { ok: false, error: "Empty answers from Decisions API." };
+  }
+  return { ok: true, answers: data.answers };
 }
 
 /**
@@ -61,10 +80,10 @@ async function decideChoice({
   questionId = "decision",
   request = fetch,
   signal,
-  timeoutMs = 3000,
+  timeoutMs = 4000,
 } = {}) {
   if (!Array.isArray(options) || options.length < 2) return null;
-  const answers = await decideQuestions({
+  const result = await decideQuestions({
     apiKey,
     input,
     questions: {
@@ -78,7 +97,8 @@ async function decideChoice({
     signal,
     timeoutMs,
   });
-  const choice = answers?.[questionId]?.choice;
+  if (!result.ok) return null;
+  const choice = result.answers?.[questionId]?.choice;
   return options.includes(choice) ? choice : null;
 }
 
@@ -127,6 +147,7 @@ function imagePartFromDataUrl(dataUrl) {
 /**
  * Evaluates current task progress & recommended next action category in the
  * main vision loop using Gemini Decision 2.
+ * Returns `{ ok: true, goalStatus, nextAction }` or `{ ok: false, error }`.
  */
 async function assessStepProgressWithDecision2({
   apiKey,
@@ -137,48 +158,58 @@ async function assessStepProgressWithDecision2({
   signal,
 } = {}) {
   const key = typeof apiKey === "string" ? apiKey.trim() : "";
-  if (!key || !goal) return null;
+  if (!key || !goal) {
+    return { ok: false, error: "Missing Gemini API key or goal." };
+  }
 
   const textPart = {
     text:
       `User goal: ${goal}\n` +
-      (lastAction ? `Last action executed: ${lastAction}\n` : "") +
+      (lastAction
+        ? `Last action executed: ${lastAction}\n`
+        : "Initial screen before first action.\n") +
       "Inspect the current screen and evaluate progress.",
   };
   const imgPart = imagePartFromDataUrl(frameUrl);
   const input = imgPart ? [textPart, imgPart] : textPart.text;
 
-  const answers = await decideQuestions({
+  const result = await decideQuestions({
     apiKey: key,
     input,
     questions: {
       goal_status: {
         type: "choice",
         instructions:
-          "Has the user's goal already been completed on screen (DONE), is it progressing normally and needs more steps (CONTINUE), or does the last action appear stuck/unchanged (STUCK)?",
+          "Has the user's goal already been completed on screen (DONE), is it progressing normally or ready for the first step (CONTINUE), or does the last action appear stuck/unchanged (STUCK)?",
         options: GOAL_STATUS_OPTIONS,
       },
       next_action: {
         type: "choice",
         instructions:
-          "If more steps are needed, which action category is best next: clicking a visible UI element (UI_CLICK), pressing a keyboard shortcut or typing (KEYBOARD_SHORTCUT), opening/quitting an app or built-in script (APP_ACTION), waiting for loading (WAIT), or asking the user (ASK_USER)?",
+          "If steps are needed, which action category is best next: clicking a visible UI element (UI_CLICK), pressing a keyboard shortcut or typing (KEYBOARD_SHORTCUT), opening/quitting an app or built-in script (APP_ACTION), waiting for loading (WAIT), or asking the user (ASK_USER)?",
         options: NEXT_ACTION_OPTIONS,
       },
     },
     request,
     signal,
-    timeoutMs: 3000,
+    timeoutMs: 4000,
   });
 
-  if (!answers) return null;
-  const goalStatus = GOAL_STATUS_OPTIONS.includes(answers.goal_status?.choice)
-    ? answers.goal_status.choice
+  if (!result.ok) return { ok: false, error: result.error };
+  const goalStatus = GOAL_STATUS_OPTIONS.includes(
+    result.answers.goal_status?.choice,
+  )
+    ? result.answers.goal_status.choice
     : null;
-  const nextAction = NEXT_ACTION_OPTIONS.includes(answers.next_action?.choice)
-    ? answers.next_action.choice
+  const nextAction = NEXT_ACTION_OPTIONS.includes(
+    result.answers.next_action?.choice,
+  )
+    ? result.answers.next_action.choice
     : null;
-  if (!goalStatus && !nextAction) return null;
-  return { goalStatus, nextAction };
+  if (!goalStatus && !nextAction) {
+    return { ok: false, error: "Unexpected choice from Decisions API." };
+  }
+  return { ok: true, goalStatus, nextAction };
 }
 
 module.exports = {

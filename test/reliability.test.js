@@ -412,15 +412,21 @@ test("ChatCompletions handles sync, throwing, and async screenContext callbacks 
   }
 });
 
-test("local fast path matches close_chrome_tabs commands in Chinese and English", () => {
+test("local fast path matches close_chrome_tabs only for explicit other tabs, not inactive/discarded tabs", () => {
   for (const phrase of [
-    "帮我清理 Chrome 不活跃的标签页",
-    "关闭 Chrome 多余的标签页",
-    "清理 chrome 浏览器闲置标签页",
-    "close inactive chrome tabs",
-    "clean up unused chrome tabs",
+    "关闭 Chrome 其他标签页",
+    "帮我清理 Chrome 其余的标签页",
+    "close all other chrome tabs",
+    "close remaining chrome tabs",
   ]) {
     assert.deepEqual(local(phrase, "zh-CN"), { action: "close_chrome_tabs" });
+  }
+  for (const phrase of [
+    "帮我清理 Chrome 不活跃的标签页",
+    "去给chrome 中不活跃的标签页 关掉",
+    "close inactive chrome tabs",
+  ]) {
+    assert.equal(local(phrase, "zh-CN"), undefined);
   }
   assert.deepEqual(validate([{ action: "close_chrome_tabs" }]), [
     { action: "close_chrome_tabs" },

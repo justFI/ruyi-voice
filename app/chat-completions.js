@@ -598,30 +598,36 @@ class ChatCompletions {
             metaLines.push("Execution plan (follow step by step):\n" + plan);
           }
         }
-        if (i > 0) {
-          const geminiKey = this.getGeminiKey?.() || "";
-          if (geminiKey) {
-            const assessment = await assessStepProgressWithDecision2({
-              apiKey: geminiKey,
-              goal: text || "spoken command",
-              lastAction: lastActionSummary,
-              frameUrl: url,
-              request: this.request,
-              signal: turn.signal,
-            }).catch(() => null);
-            if (turn.signal.aborted) return;
-            if (assessment) {
-              if (assessment.goalStatus === "STUCK") consecutiveStuck++;
-              else consecutiveStuck = 0;
+        const geminiKey = this.getGeminiKey?.() || "";
+        if (geminiKey) {
+          const assessment = await assessStepProgressWithDecision2({
+            apiKey: geminiKey,
+            goal: text || "spoken command",
+            lastAction: lastActionSummary,
+            frameUrl: url,
+            request: this.request,
+            signal: turn.signal,
+          }).catch((e) => ({
+            ok: false,
+            error: e?.message || "Request failed",
+          }));
+          if (turn.signal.aborted) return;
+          if (assessment?.ok) {
+            this.trace?.(
+              `🧠 Decision 2：${assessment.goalStatus || "CONTINUE"} / ${assessment.nextAction || "UI_CLICK"}`,
+            );
+            if (assessment.goalStatus === "STUCK") consecutiveStuck++;
+            else consecutiveStuck = 0;
+            metaLines.push(
+              `[Decision 2 评估：状态=${assessment.goalStatus || "CONTINUE"}，建议动作=${assessment.nextAction || "UI_CLICK"}]`,
+            );
+            if (consecutiveStuck >= 2) {
               metaLines.push(
-                `[Decision 2 评估：状态=${assessment.goalStatus || "CONTINUE"}，建议动作=${assessment.nextAction || "UI_CLICK"}]`,
+                "[系统提示：快速评估显示连续两轮未推进，请更换操作方式（快捷键/内置动作/切换目标）或向用户说明卡点。]",
               );
-              if (consecutiveStuck >= 2) {
-                metaLines.push(
-                  "[系统提示：快速评估显示连续两轮未推进，请更换操作方式（快捷键/内置动作/切换目标）或向用户说明卡点。]",
-                );
-              }
             }
+          } else if (assessment?.error) {
+            this.trace?.(`⚠️ Decision 2 未生效：${assessment.error}`);
           }
         }
         const content = [
