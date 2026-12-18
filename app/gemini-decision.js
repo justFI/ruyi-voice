@@ -1,15 +1,61 @@
 const DECISIONS_ENDPOINT =
   "https://generativelanguage.googleapis.com/v1beta/decisions";
 const DECISION_MODEL = "gemini-decision-2";
-const BUSY_SPEECH_OPTIONS = ["STOP", "MERGE", "QUEUE", "CONFLICT", "IGNORE"];
-const GOAL_STATUS_OPTIONS = ["DONE", "CONTINUE", "STUCK"];
-const NEXT_ACTION_OPTIONS = [
-  "UI_CLICK",
-  "KEYBOARD_SHORTCUT",
-  "APP_ACTION",
-  "WAIT",
-  "ASK_USER",
-];
+
+const BUSY_SPEECH_CRITERIA = {
+  STOP: "The user explicitly asks to stop, pause, cancel, or abort the current action.",
+  MERGE:
+    "Directly extends or adds details/next step to the currently running desktop task.",
+  QUEUE:
+    "A new, independent actionable computer command to run after the current task finishes (including commands starting with filler words like 「啊，」「嗯，」「呃，」).",
+  CONFLICT:
+    "Directly contradicts or replaces the current task, requiring stopping the current task first.",
+  IGNORE:
+    "Ambient noise, bystander speech, self-talk, pure filler words, or non-command casual chat.",
+};
+const BUSY_SPEECH_OPTIONS = Object.keys(BUSY_SPEECH_CRITERIA);
+
+const GOAL_STATUS_CRITERIA = {
+  DONE: "The user's goal is already clearly completed on the current screen.",
+  CONTINUE:
+    "The task is ready for the next step or progressing normally toward the goal.",
+  STUCK:
+    "The screen appears unchanged, blocked, or stuck after the previous action.",
+};
+const GOAL_STATUS_OPTIONS = Object.keys(GOAL_STATUS_CRITERIA);
+
+const NEXT_ACTION_CRITERIA = {
+  UI_CLICK:
+    "Click, double-click, right-click, or scroll a visible UI control on screen.",
+  KEYBOARD_SHORTCUT:
+    "Press a keyboard shortcut or type text into a focused control.",
+  APP_ACTION:
+    "Open or quit an application or run a built-in desktop action directly.",
+  WAIT: "Wait briefly for a page, app, or dialog to finish loading.",
+  ASK_USER:
+    "Ask the user for clarification or confirmation on an ambiguous/irreversible step.",
+};
+const NEXT_ACTION_OPTIONS = Object.keys(NEXT_ACTION_CRITERIA);
+
+function normalizeCriteria(criteria, options) {
+  if (criteria && typeof criteria === "object" && !Array.isArray(criteria)) {
+    const entries = Object.entries(criteria).filter(
+      ([k, v]) => typeof k === "string" && k && typeof v === "string" && v,
+    );
+    if (entries.length >= 2) return Object.fromEntries(entries);
+  }
+  if (Array.isArray(options) && options.length >= 2) {
+    return Object.fromEntries(options.map((opt) => [String(opt), String(opt)]));
+  }
+  return null;
+}
+
+function normalizeInput(input) {
+  if (typeof input === "string") {
+    return [{ type: "text", text: input }];
+  }
+  return input;
+}
 
 /**
  * Evaluates one or more closed-choice questions using Google's Gemini
@@ -22,7 +68,7 @@ async function decideQuestions({
   questions,
   request = fetch,
   signal,
-  timeoutMs = 4000,
+  timeoutMs = 8000,
 } = {}) {
   const key = typeof apiKey === "string" ? apiKey.trim() : "";
   if (!key || !questions || typeof questions !== "object") {
@@ -42,7 +88,7 @@ async function decideQuestions({
     },
     body: JSON.stringify({
       model: DECISION_MODEL,
-      input,
+      input: normalizeInput(input),
       questions,
     }),
   });
@@ -76,13 +122,16 @@ async function decideChoice({
   apiKey,
   input,
   instructions,
+  criteria,
   options,
   questionId = "decision",
   request = fetch,
   signal,
-  timeoutMs = 4000,
+  timeoutMs = 6000,
 } = {}) {
-  if (!Array.isArray(options) || options.length < 2) return null;
+  const criteriaObj = normalizeCriteria(criteria, options);
+  if (!criteriaObj) return null;
+  const validOptions = Object.keys(criteriaObj);
   const result = await decideQuestions({
     apiKey,
     input,
@@ -90,7 +139,7 @@ async function decideChoice({
       [questionId]: {
         type: "choice",
         instructions,
-        options,
+        criteria: criteriaObj,
       },
     },
     request,
@@ -99,7 +148,7 @@ async function decideChoice({
   });
   if (!result.ok) return null;
   const choice = result.answers?.[questionId]?.choice;
-  return options.includes(choice) ? choice : null;
+  return validOptions.includes(choice) ? choice : null;
 }
 
 /**
@@ -118,17 +167,12 @@ async function classifyBusySpeechWithDecision2({
     request,
     signal,
     questionId: "relation",
-    options: BUSY_SPEECH_OPTIONS,
+    criteria: BUSY_SPEECH_CRITERIA,
     input:
       `当前正在执行的桌面任务：「${goal}」\n` +
       `麦克风刚刚听到一句话：「${heard}」`,
     instructions:
-      "判断这句话与当前桌面任务的关系：\n" +
-      "- STOP：明确要求停止、暂停或取消当前动作\n" +
-      "- MERGE：与当前任务直接关联，是对当前任务的续说、补充细节或紧接着的下一步操作\n" +
-      "- QUEUE：是一条新的、独立的可执行电脑指令，与当前任务无直接关联且不冲突，应排在当前任务后面顺次执行\n" +
-      "- CONFLICT：与当前任务直接冲突、否定前一条指令，或要求改做另一件替代任务\n" +
-      "- IGNORE：纯环境音、旁人说话、自言自语、纯语气词或非电脑指令的闲聊（注意：如果句子以「啊，」「嗯，」「呃，」等语气词开头但后面是明确的操作/总结/查看指令，应判为 QUEUE 或 MERGE，不要判为 IGNORE）",
+      "Classify the relationship between the newly heard speech and the currently running desktop task. If a sentence starts with a filler word like 「啊，」「嗯，」「呃，」 followed by an actionable request, classify it as QUEUE or MERGE, not IGNORE.",
   });
 }
 
@@ -137,10 +181,10 @@ function imagePartFromDataUrl(dataUrl) {
   const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(dataUrl);
   if (!match) return null;
   return {
-    inline_data: {
-      mime_type: match[1],
-      data: match[2],
-    },
+    type: "image",
+    mime_type: match[1],
+    data: match[2],
+    resolution: "low",
   };
 }
 
@@ -156,6 +200,7 @@ async function assessStepProgressWithDecision2({
   frameUrl = "",
   request = fetch,
   signal,
+  timeoutMs = 8000,
 } = {}) {
   const key = typeof apiKey === "string" ? apiKey.trim() : "";
   if (!key || !goal) {
@@ -163,6 +208,7 @@ async function assessStepProgressWithDecision2({
   }
 
   const textPart = {
+    type: "text",
     text:
       `User goal: ${goal}\n` +
       (lastAction
@@ -171,7 +217,7 @@ async function assessStepProgressWithDecision2({
       "Inspect the current screen and evaluate progress.",
   };
   const imgPart = imagePartFromDataUrl(frameUrl);
-  const input = imgPart ? [textPart, imgPart] : textPart.text;
+  const input = imgPart ? [textPart, imgPart] : [textPart];
 
   const result = await decideQuestions({
     apiKey: key,
@@ -180,19 +226,19 @@ async function assessStepProgressWithDecision2({
       goal_status: {
         type: "choice",
         instructions:
-          "Has the user's goal already been completed on screen (DONE), is it progressing normally or ready for the first step (CONTINUE), or does the last action appear stuck/unchanged (STUCK)?",
-        options: GOAL_STATUS_OPTIONS,
+          "Evaluate whether the user's goal is already completed, progressing, or stuck on the current screen.",
+        criteria: GOAL_STATUS_CRITERIA,
       },
       next_action: {
         type: "choice",
         instructions:
-          "If steps are needed, which action category is best next: clicking a visible UI element (UI_CLICK), pressing a keyboard shortcut or typing (KEYBOARD_SHORTCUT), opening/quitting an app or built-in script (APP_ACTION), waiting for loading (WAIT), or asking the user (ASK_USER)?",
-        options: NEXT_ACTION_OPTIONS,
+          "Select the single best next action category to advance the user's goal.",
+        criteria: NEXT_ACTION_CRITERIA,
       },
     },
     request,
     signal,
-    timeoutMs: 4000,
+    timeoutMs,
   });
 
   if (!result.ok) return { ok: false, error: result.error };
@@ -215,8 +261,11 @@ async function assessStepProgressWithDecision2({
 module.exports = {
   DECISIONS_ENDPOINT,
   DECISION_MODEL,
+  BUSY_SPEECH_CRITERIA,
   BUSY_SPEECH_OPTIONS,
+  GOAL_STATUS_CRITERIA,
   GOAL_STATUS_OPTIONS,
+  NEXT_ACTION_CRITERIA,
   NEXT_ACTION_OPTIONS,
   decideQuestions,
   decideChoice,

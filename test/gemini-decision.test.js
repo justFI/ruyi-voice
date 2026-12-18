@@ -103,13 +103,15 @@ test("classifyBusySpeechWithDecision2 calls Gemini Decisions API with gemini-dec
   assert.equal(seen[0].headers["x-goog-api-key"], "AIzaDecisionKey");
   assert.equal(seen[0].body.model, DECISION_MODEL);
   assert.equal(seen[0].body.questions.relation.type, "choice");
-  assert.deepEqual(seen[0].body.questions.relation.options, [
+  assert.equal(seen[0].body.questions.relation.options, undefined);
+  assert.deepEqual(Object.keys(seen[0].body.questions.relation.criteria), [
     "STOP",
     "MERGE",
     "QUEUE",
     "CONFLICT",
     "IGNORE",
   ]);
+  assert.equal(seen[0].body.input[0].type, "text");
 });
 
 test("Magpie classifyBusySpeech prefers Decision 2 when Gemini key exists and falls back on error", async () => {
@@ -181,6 +183,7 @@ test("Magpie classifyBusySpeech prefers Decision 2 when Gemini key exists and fa
 
 test("main loop uses Decision 2 on every round, emits trace receipts, and reports errors", async () => {
   const seenUrls = [];
+  const decisionBodies = [];
   const chatBodies = [];
   const traces = [];
   const answers = [];
@@ -206,7 +209,8 @@ test("main loop uses Decision 2 on every round, emits trace receipts, and report
     async (url, init) => {
       seenUrls.push(url);
       if (url === DECISIONS_ENDPOINT) {
-        if (seenUrls.filter((u) => u === DECISIONS_ENDPOINT).length === 1) {
+        decisionBodies.push(JSON.parse(init.body));
+        if (decisionBodies.length === 1) {
           return new Response(
             JSON.stringify({
               answers: {
@@ -279,6 +283,24 @@ test("main loop uses Decision 2 on every round, emits trace receipts, and report
   ]);
   assert.ok(traces.includes("🧠 Decision 2：CONTINUE / UI_CLICK"));
   assert.ok(traces.includes("🧠 Decision 2：CONTINUE / KEYBOARD_SHORTCUT"));
+  assert.equal(decisionBodies[0].input[0].type, "text");
+  assert.deepEqual(decisionBodies[0].input[1], {
+    type: "image",
+    mime_type: "image/jpeg",
+    data: "ZmFrZQ==",
+    resolution: "low",
+  });
+  assert.equal(decisionBodies[0].input[1].inline_data, undefined);
+  assert.equal(decisionBodies[0].questions.goal_status.options, undefined);
+  assert.equal(decisionBodies[0].questions.next_action.options, undefined);
+  assert.deepEqual(
+    Object.keys(decisionBodies[0].questions.goal_status.criteria),
+    ["DONE", "CONTINUE", "STUCK"],
+  );
+  assert.deepEqual(
+    Object.keys(decisionBodies[0].questions.next_action.criteria),
+    ["UI_CLICK", "KEYBOARD_SHORTCUT", "APP_ACTION", "WAIT", "ASK_USER"],
+  );
   assert.match(
     JSON.stringify(chatBodies[1].messages),
     /Decision 2 评估：状态=CONTINUE，建议动作=KEYBOARD_SHORTCUT/,
