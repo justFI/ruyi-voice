@@ -552,14 +552,20 @@ class ChatCompletions {
         this.arm();
         this.status(i ? "正在观察界面变化…" : "正在查看当前屏幕…");
         if (!i) this.trace?.("👀 正在查看当前屏幕…");
-        const [url, frontApp] = await Promise.all([
+        const [url, frontApp, displayInfo] = await Promise.all([
           this.frame(),
-          this.activeApp ? this.activeApp().catch(() => "") : "",
+          this.activeApp
+            ? Promise.resolve()
+                .then(() => this.activeApp())
+                .catch(() => "")
+            : "",
+          this.screenContext
+            ? Promise.resolve()
+                .then(() => this.screenContext())
+                .catch(() => "")
+            : "",
         ]);
         if (turn.signal.aborted) return;
-        const displayInfo = this.screenContext
-          ? await this.screenContext().catch(() => "")
-          : "";
         const metaLines = [];
         if (frontApp) metaLines.push(`Active frontmost app: ${frontApp}`);
         if (displayInfo) metaLines.push(displayInfo);

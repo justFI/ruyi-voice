@@ -359,3 +359,55 @@ test("DeepSeek warns and aborts on repeated identical non-click actions", async 
   assert.match(toolFeedbacks[2], /连续执行相同的操作多次/);
   assert.match(errors[0], /避免兜圈/);
 });
+
+test("ChatCompletions handles sync, throwing, and async screenContext callbacks safely", async () => {
+  for (const [label, screenContext, expectText] of [
+    ["sync empty", () => "", null],
+    ["sync summary", () => "Displays: 2 (primary 1440x900)", /Displays: 2/],
+    [
+      "sync throw",
+      () => {
+        throw Error("sync boom");
+      },
+      null,
+    ],
+    ["async summary", async () => "Displays: async 2", /Displays: async 2/],
+  ]) {
+    const seenBodies = [];
+    const answers = [];
+    const errors = [];
+    const client = new DeepSeek(
+      "sk-test",
+      {
+        model: "deepseek-flash",
+        preferences: "",
+        language: "zh-Hans",
+        arm() {},
+        cancel() {},
+        frame: async () => "data:image/jpeg;base64,ZmFrZQ==",
+        screenContext,
+        act: async () => "Executed",
+        done: (msg) => answers.push(msg),
+        error: (msg) => errors.push(msg),
+        status() {},
+        trace() {},
+      },
+      async (_, init) => {
+        seenBodies.push(JSON.parse(init.body));
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { role: "assistant", content: "完成" } }],
+          }),
+          { status: 200 },
+        );
+      },
+    );
+
+    await client.ask("点击屏幕测试 " + label);
+    assert.deepEqual(errors, [], label);
+    assert.deepEqual(answers, ["完成"], label);
+    if (expectText) {
+      assert.match(JSON.stringify(seenBodies[0].messages), expectText, label);
+    }
+  }
+});
