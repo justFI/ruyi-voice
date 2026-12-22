@@ -178,6 +178,23 @@ function quartz() {
           emit(e);
         }
     },
+    async drag(from, to) {
+      const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+      emit(mouse(null, 5, from, 0));
+      await pause(15);
+      emit(mouse(null, 1, from, 0));
+      await pause(25);
+      const steps = 14;
+      for (let i = 1; i <= steps; i++) {
+        const p = {
+          x: Math.round(from.x + ((to.x - from.x) * i) / steps),
+          y: Math.round(from.y + ((to.y - from.y) * i) / steps),
+        };
+        emit(mouse(null, 6, p, 0));
+        await pause(12);
+      }
+      emit(mouse(null, 2, to, 0));
+    },
     scroll: (dy) => emit(wheel(null, 0, 1, "int", -dy)),
     key(code, down, mask) {
       const e = keyboard(null, code, down);

@@ -30,7 +30,7 @@ const NEXT_ACTION_CRITERIA = {
   KEYBOARD_SHORTCUT:
     "Press a keyboard shortcut or type text into a focused control.",
   APP_ACTION:
-    "Open or quit an application or run a built-in desktop action directly.",
+    "Open or quit a supported macOS app in the built-in list (NEVER use for mobile apps inside iPhone Mirroring—prefer KEYBOARD_SHORTCUT like primary+1/primary+2/primary+3 or UI_CLICK/drag inside phone screens).",
   WAIT: "Wait briefly for a page, app, or dialog to finish loading.",
   ASK_USER:
     "Ask the user for clarification or confirmation on an ambiguous/irreversible step.",

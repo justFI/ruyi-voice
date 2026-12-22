@@ -23,6 +23,10 @@ const openAliases = {
   计算器: "calculator",
   访达: "files",
   设置: "settings",
+  iphone镜像: "iphone_mirroring",
+  手机镜像: "iphone_mirroring",
+  "iphone 镜像": "iphone_mirroring",
+  "iphone mirroring": "iphone_mirroring",
 };
 
 function normalizeChord(value) {

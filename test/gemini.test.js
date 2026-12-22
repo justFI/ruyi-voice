@@ -503,3 +503,230 @@ test("only unique, confident, whole lines can refine a label", () => {
   assert.equal(find([{ ...word, flags: 1, text: "Press" }, word]), null);
   assert.equal(find([{ ...word, text: "Paused" }]), null);
 });
+
+test("Gemini Live emits step traces, persists long-term memory, and feeds Decision 2 progress guidance", async (t) => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const { AgentRuntime } = require("../app/agent");
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ruyi-gemini-upgrade-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const agent = new AgentRuntime({ dataDir: dir });
+  agent.recordTurn({
+    userText: "我叫阿辉，平时喜欢看科技资讯",
+    assistantText: "记住了，阿辉。",
+    intent: "chat",
+  });
+
+  const traces = [];
+  const decisionCalls = [];
+  const { bot, answers, errors } = setup(t, "gemini", {
+    agent,
+    activeApp: async () => "Google Chrome",
+    getGeminiKey: () => "google-decision-key",
+    trace: (line) => traces.push(line),
+    request: async (url, init) => {
+      decisionCalls.push({ url, body: JSON.parse(init.body) });
+      const stuckRound = decisionCalls.length >= 2;
+      return new Response(
+        JSON.stringify({
+          answers: {
+            goal_status: { choice: stuckRound ? "STUCK" : "CONTINUE" },
+            next_action: {
+              choice: stuckRound ? "KEYBOARD_SHORTCUT" : "UI_CLICK",
+            },
+          },
+        }),
+        { status: 200 },
+      );
+    },
+  });
+
+  const ws = await start(bot);
+  // Setup instruction should include long-term memory / profile from AgentRuntime
+  assert.match(ws.sent[0].setup.systemInstruction.parts[0].text, /阿辉/);
+
+  await bot.ask("查看我的推特，总结前10条资讯");
+  assert.ok(traces.some((line) => line.includes("正在查看当前屏幕")));
+  const userTurnText = ws.sent[1].clientContent.turns[0].parts[1].text;
+  assert.match(userTurnText, /Google Chrome/);
+
+  // Round 1: tool call with explicit doing/next
+  ws.message({
+    toolCall: {
+      functionCalls: [
+        {
+          id: "step-1",
+          name: "desktop",
+          args: {
+            doing: "切换到浏览器查看推特",
+            next: "向下滚动读取帖子",
+            steps: [{ action: "open", text: "chrome" }],
+          },
+        },
+      ],
+    },
+  });
+  ws.message({ serverContent: { turnComplete: true } });
+  await flush();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.ok(traces.includes("正在做：切换到浏览器查看推特"));
+  assert.ok(traces.includes("下一步：向下滚动读取帖子"));
+  assert.ok(
+    traces.some((line) => line.includes("🧠 Decision 2：CONTINUE / UI_CLICK")),
+  );
+  assert.equal(decisionCalls.length, 1);
+  const reply1 =
+    ws.sent.at(-1).toolResponse.functionResponses[0].response.output;
+  assert.match(reply1, /Decision 2 评估：状态=CONTINUE/);
+
+  // Round 2 & 3: tool call without explicit doing falls back to friendly description,
+  // and 2 consecutive STUCK assessments inject anti-stuck guidance.
+  for (const [idx, dy] of [
+    ["step-2", 600],
+    ["step-3", 700],
+  ]) {
+    ws.message({
+      toolCall: {
+        functionCalls: [
+          {
+            id: idx,
+            name: "desktop",
+            args: { steps: [{ action: "scroll", dy }] },
+          },
+        ],
+      },
+    });
+    ws.message({ serverContent: { turnComplete: true } });
+    await flush();
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.ok(traces.includes("正在做：向下滚动页面"));
+  const reply3 =
+    ws.sent.at(-1).toolResponse.functionResponses[0].response.output;
+  assert.match(reply3, /连续两轮未推进/);
+
+  // Complete the turn and verify memory persistence
+  ws.message({
+    serverContent: {
+      outputTranscription: { text: "已整理好前 10 条推特资讯。" },
+      turnComplete: true,
+    },
+  });
+  assert.deepEqual(answers, ["已整理好前 10 条推特资讯。"]);
+  assert.deepEqual(errors, []);
+  assert.ok(
+    agent
+      .getHistory()
+      .some(
+        (m) => m.role === "assistant" && m.content.includes("前 10 条推特资讯"),
+      ),
+    "completed Gemini Live turn must be recorded in AgentRuntime history",
+  );
+  assert.ok(
+    agent.getMemories().some((m) => m.content.includes("查看我的推特")),
+    "completed Gemini Live task must persist episode memory",
+  );
+});
+
+test("Gemini Live recovers from Unsupported app error instead of disconnecting, and supports drag validation", async (t) => {
+  const { validate } = require("../app/commands");
+  assert.deepEqual(
+    validate([{ action: "drag", x: 500, y: 800, toX: 500, toY: 200 }]),
+    [{ action: "drag", x: 500, y: 800, toX: 500, toY: 200 }],
+  );
+  assert.throws(
+    () => validate([{ action: "drag", x: 500, y: 800 }]),
+    /Invalid drag target/,
+  );
+
+  const traces = [];
+  const { bot, errors } = setup(t, "gemini", {
+    trace: (line) => traces.push(line),
+  });
+  const ws = await start(bot);
+  await bot.ask("打开手机镜像里的 X App");
+
+  ws.message({
+    toolCall: {
+      functionCalls: [
+        {
+          id: "bad-open",
+          name: "desktop",
+          args: { steps: [{ action: "open", text: "x_app" }] },
+        },
+      ],
+    },
+  });
+  await flush();
+
+  assert.deepEqual(errors, []);
+  assert.equal(
+    ws.readyState,
+    1,
+    "socket must stay open after recoverable validation error",
+  );
+  assert.ok(traces.some((l) => l.includes("参数修正重试：Unsupported app")));
+  const errReply =
+    ws.sent.at(-1).toolResponse.functionResponses[0].response.output;
+  assert.match(errReply, /iPhone Mirroring/);
+  assert.match(errReply, /primary\+3/);
+});
+
+test("Gemini restores missing reply spaces only when non-thought visible text matches", async (t) => {
+  const { bot, answers } = setup(t, "gemini");
+  const ws = await start(bot);
+
+  await bot.ask("What happened?");
+  ws.message({
+    serverContent: {
+      modelTurn: {
+        parts: [
+          { thought: true, text: "thinking words" },
+          { text: "All done" },
+        ],
+      },
+      outputTranscription: { text: "All" },
+    },
+  });
+  ws.message({
+    serverContent: {
+      outputTranscription: { text: "done" },
+      turnComplete: true,
+    },
+  });
+  await flush();
+  assert.equal(answers.at(-1), "All done");
+
+  // Mismatched visible text must never rewrite the spoken transcript.
+  await bot.ask("Repeat that?");
+  ws.message({
+    serverContent: {
+      modelTurn: { parts: [{ text: "Different text" }] },
+      outputTranscription: { text: "All" },
+    },
+  });
+  ws.message({
+    serverContent: {
+      outputTranscription: { text: "done" },
+      turnComplete: true,
+    },
+  });
+  await flush();
+  assert.equal(answers.at(-1), "Alldone");
+
+  // Spaces may only be restored at chunk boundaries, not inside a chunk.
+  await bot.ask("Check boundary");
+  ws.message({
+    serverContent: {
+      modelTurn: { parts: [{ text: "a b" }] },
+      outputTranscription: { text: "ab" },
+      turnComplete: true,
+    },
+  });
+  await flush();
+  assert.equal(answers.at(-1), "ab");
+});

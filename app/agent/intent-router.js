@@ -16,36 +16,43 @@ const DESKTOP_CONTINUATION_PATTERNS = [
 
 const SCREEN_REFERENCE_PATTERNS = [
   /屏幕|画面|界面|窗口|网页|页面|桌面|按钮|图标|弹窗|标签页|光标|鼠标|截图|截屏|录屏/,
+  /(?:操作|控制|接管|查看|看看|帮我用|用一下)(?:我的|这台|当前|一下)?(?:电脑|mac|桌面|系统)/i,
+  /切(?:换)?(?:到)?(?:工作|桌面|控制|操作)模式|(?:工作|桌面)模式/,
   /(?:左上角|右上角|左下角|右下角|正中间|中间按钮|点这里|点那里|点中间|这里|那里)/,
   /(?:这个|当前|上面|下面|左边|右边)(?:按钮|窗口|页面|图标|弹窗|链接|表格|文件|应用|软件|菜单|输入框|视频|图)/,
-  /(?:看一下|看看|检查)(?:现在|当前|我的)?(?:屏幕|页面|窗口|桌面|画面|界面|这个)/,
+  /(?:看一下|看看|检查)(?:现在|当前|我的)?(?:屏幕|页面|窗口|桌面|画面|界面|电脑|这个)/,
   /(?:标注|高亮|框出来|指出来|指一下)/,
-  /\b(?:screen|desktop|window|tab|button|icon|cursor|mouse|dialog|popup|screenshot|screen ?recording|highlight|point (?:to|at)|what(?:'s| is) (?:this|that|on (?:my |the )?screen)|check (?:my |the )?screen|look at (?:this|the screen))\b/i,
+  /\b(?:screen|desktop|window|tab|button|icon|cursor|mouse|dialog|popup|screenshot|screen ?recording|highlight|point (?:to|at)|what(?:'s| is) (?:this|that|on (?:my |the )?screen)|check (?:my |the )?screen|look at (?:this|the screen)|control (?:my |the )?(?:computer|mac|pc|desktop)|(?:work|desktop) mode)\b/i,
 ];
 
 const DESKTOP_ACTION_PATTERNS = [
-  /(?:打开|关掉|关闭|退出|启动|切到|切换(?:到|应用|窗口)?|最小化|最大化|全屏)/,
+  /(?:打开|关掉|关闭|退出|启动|切到|切换(?:到|应用|窗口)?|最小化|最大化|全屏|重启|刷新)/,
   /(?:点一下|点击|双击|右键|左键|拖动|拖拽|滚动|往下滑|往上滑|下滑|上滑|翻页|下一页|上一页|滚到底|滑到底)/,
   /(?:帮我|给我|请|先|把.+)输入|打字|粘贴|复制|剪切|保存文件|另存为/,
   /(?:发给|发到|发条|发送(?:消息|邮件|文件|图片|给|到))/,
-  /(?:搜索|搜一下|查一下|帮我查|帮我找|去查|搜一搜)/,
+  /(?:搜索|搜一下|查一下|帮我查|帮我找|去查|搜一搜|查下|找一下)/,
   /(?:整理(?:桌面|文件|页面|表格|一下)|压缩(?:一下|文件|视频)|下载|安装|卸载|新建(?:窗口|标签|文件|文档)|删除(?:文件|这个|那个))/,
+  /(?:帮我|给我|去|开始|马上|立刻)(?:干活|工作|处理|操作|控制)/,
   /(?:播放|暂停播放|下一首|上一首|静音|调大音量|调小音量|录屏|截图|截屏)/,
   /\b(?:click|double[- ]?click|right[- ]?click|scroll|swipe|drag|type |press |shortcut|open |launch |close |quit |switch to |minimize|maximize|next page|previous page|go to the end|show me more|organize|tidy|copy|paste|screenshot|record (?:the )?screen|search (?:for|google|web|in))\b/i,
 ];
 
 const PURE_CHAT_PATTERNS = [
-  /^(?:你好|嗨|哈喽|早安|早上好|午安|下午好|晚上好|晚安|在吗|如意|hi|hello|hey|good morning|good evening|good night|yo|how are you|what's up)\b/i,
+  /^(?:你好|您好|嗨|哈喽|早安|早上好|午安|下午好|晚上好|晚安|在吗|如意)(?:呀|啊|嘛|呢|哦|哈|如意)*(?:[，,！!。.\s]*(?:你好|早安|晚上好|在吗|今天|最近|心情|吃了吗|干嘛呢|忙吗|怎么样|聊|好久不见|如意).*|[！!。.\s?？]*)$/,
+  /^(?:hi|hello|hey|good morning|good evening|good night|yo|how are you|what's up)\b/i,
   /(?:今天|最近|昨晚|刚刚)?(?:好累|太累|很累|睡得不好|失眠|开心|高兴|难过|郁闷|烦躁|焦虑|崩溃|压力大|无聊|饿了|困了)/,
-  /(?:陪我聊|聊会儿|聊一聊|聊聊|讲个笑话|说个笑话|你觉得|你怎么看|有什么看法|你认为|推荐一下|帮我想想|给我建议)/,
+  /(?:陪我聊|聊会儿|聊两句|想聊|聊点|聊一聊|聊聊|讲个笑话|说个笑话|你觉得|你怎么看|有什么看法|你认为|推荐一下|帮我想想|给我建议|天气不错|吃什么)/,
+  /^(?:我们来|咱们)(?:继续)?(?:聊|看看|讨论)/,
   /^(?:我叫|我的名字|我喜欢|我不喜欢|我讨厌|我平时|我习惯|我最近在|我正在做|我在.+工作|我住在|其实我|对了)/,
+  /(?:方案|想法|思路).*(?:还没想好|搞定了|完成了|再继续聊|明天再)/,
   /\b(?:i'?m (?:tired|exhausted|happy|sad|bored|stressed|working on)|i (?:like|love|hate|prefer|live in|work at)|my name is|what do you think|tell me a joke|let'?s chat|how are you)\b/i,
 ];
 
 const APP_MENTION_PATTERN =
-  /(?:浏览器|chrome|safari|微信|wechat|飞书|lark|finder|访达|终端|terminal|备忘录|日历|计算器|网易云|spotify|slack|discord|vs ?code|cursor|twitter|小红书|b站|哔哩哔哩|抖音|淘宝|京东|邮箱|mail|settings|设置)/i;
+  /(?:浏览器|chrome|safari|edge|arc|firefox|微信|wechat|企业微信|飞书|lark|钉钉|finder|访达|终端|terminal|iterm|备忘录|notes|日历|calendar|计算器|网易云|spotify|slack|discord|telegram|电报|vs ?code|cursor|xcode|twitter|推特|x\.com|微博|知乎|小红书|b站|哔哩哔哩|bilibili|youtube|油管|抖音|快手|github|gmail|notion|figma|淘宝|京东|美团|百度|谷歌|google|邮箱|mail|settings|设置)/i;
 
-const IMPERATIVE_PREFIX = /^(?:帮我|请|麻烦|给我|先把|把|去|赶紧|立刻|马上)/;
+const IMPERATIVE_PREFIX =
+  /^(?:帮我|请|麻烦|给我|先把|把|去|赶紧|立刻|马上|看下|看看|刷一下|总结|汇总|归纳|浏览|查看|读取|抓取|提取)/;
 
 /**
  * Classifies user input into:
@@ -126,7 +133,10 @@ function classifyIntent(input, context = {}) {
   const hasAppWithImperative =
     APP_MENTION_PATTERN.test(text) &&
     (IMPERATIVE_PREFIX.test(text) ||
-      /(?:里|上|中).*(?:看|找|发|点|开)/.test(text));
+      /(?:里|上|中).*(?:看|找|发|点|开|总结|查|刷)/.test(text) ||
+      /(?:总结|汇总|归纳|看下|看看|刷一下|查看|读取|抓取|打开|搜索|找)/.test(
+        text,
+      ));
 
   // Explicit desktop/screen requests take priority over memory/chat cues
   // (e.g. "打开备忘录记住这个" needs desktop tools).
@@ -174,13 +184,14 @@ function classifyIntent(input, context = {}) {
     };
   }
 
-  // Default: conversational chat without wasting a screenshot or desktop tool injection.
+  // Default: keep screen and desktop tools available so ambiguous tasks are never blocked.
+  // The model can still reply conversationally without invoking tools if no action is needed.
   return {
-    intent: "chat",
-    needsScreen: false,
-    needsTools: false,
+    intent: "desktop_task",
+    needsScreen: true,
+    needsTools: true,
     confidence: 0.65,
-    reason: "default_chat",
+    reason: "default_desktop",
   };
 }
 

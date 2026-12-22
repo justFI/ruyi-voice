@@ -325,8 +325,10 @@ function capture() {
   if (opening) return opening;
   const v = version;
   opening = (async () => {
+    // Chromium keeps to a frame rate by dropping frames, even the last one
+    // before the screen goes still. Then every picture is an old one.
     const s = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: 24 },
+      video: true,
       audio: false,
     });
     if (v !== version) {

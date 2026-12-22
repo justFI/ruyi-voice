@@ -3,12 +3,16 @@
 const { tool } = require("./commands");
 const { instructions } = require("./realtime");
 
-function prompt(preferences) {
-  return (
-    instructions +
-    "\nYou receive a live desktop view. Wait for a spoken or typed request. Never act on a screen change alone. Call desktop immediately without narration when a desktop action is requested. Wait for its result and the new screen before the next batch. For a single action, call the tool once. Do not repeat a scroll, keypress, click or label while the interface is updating. Keep task confirmations brief and clear; during casual conversation respond naturally as Ruyi.\nUser preferences: " +
-    (preferences || "")
-  );
+function prompt(preferences, extraContext = "") {
+  const sections = [
+    instructions,
+    "You receive a live desktop view. Wait for a spoken or typed request. Never act on a screen change alone. Call desktop immediately without narration when a desktop action is requested, and always include a brief human-friendly 'doing' (what you are doing right now in the user's language, without coordinates or key names) and optional 'next'. CRITICAL: Never say an action succeeded or an app is opened BEFORE you receive the tool result AND inspect the updated screenshot. Do not narrate success optimistically. To swipe or drag, use the 'drag' action with x,y (start) and toX,toY (end)—never use 'click' as a substitute for swiping. For iPhone Mirroring on macOS, use 'press' with primary+1 (Home Screen), primary+2 (App Switcher), or primary+3 (Spotlight search to open phone apps); never call 'open' for mobile apps inside iPhone Mirroring. Wait for the tool result and the new screen before the next batch. For a single action, call the tool once. Do not repeat a scroll, keypress, click or label while the interface is updating. If a tool result includes a Decision 2 assessment saying DONE, stop acting and summarize the result directly; if it says STUCK, change strategy instead of repeating the same scroll or click. Keep task confirmations brief and clear; during casual conversation respond naturally as Ruyi.",
+  ];
+  if (typeof extraContext === "string" && extraContext.trim()) {
+    sections.push(extraContext.trim());
+  }
+  sections.push("User preferences: " + (preferences || ""));
+  return sections.join("\n\n");
 }
 
 function google(key, model, preferences) {
@@ -17,15 +21,17 @@ function google(key, model, preferences) {
       "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" +
       encodeURIComponent(key),
     rate: 16000,
-    setup: (handle) => ({
+    setup: (handle, extraContext = "") => ({
       setup: {
         model: "models/" + model,
         generationConfig: { responseModalities: ["AUDIO"] },
-        systemInstruction: { parts: [{ text: prompt(preferences) }] },
+        systemInstruction: {
+          parts: [{ text: prompt(preferences, extraContext) }],
+        },
         inputAudioTranscription: {},
         outputAudioTranscription: {},
         realtimeInputConfig: {
-          automaticActivityDetection: { silenceDurationMs: 260 },
+          automaticActivityDetection: { silenceDurationMs: 900 },
         },
         contextWindowCompression: { slidingWindow: {} },
         sessionResumption: handle ? { handle } : {},
@@ -75,6 +81,7 @@ function google(key, model, preferences) {
     },
     read(e) {
       const content = e.serverContent;
+      const parts = content?.modelTurn?.parts;
       return {
         ready: !!e.setupComplete,
         resume: e.sessionResumptionUpdate,
@@ -87,6 +94,16 @@ function google(key, model, preferences) {
         interrupted: content?.interrupted,
         cancelled: e.toolCallCancellation?.ids,
         delta: content?.outputTranscription?.text,
+        visible: Array.isArray(parts)
+          ? parts
+              .filter(
+                (part) =>
+                  typeof part?.text === "string" &&
+                  (part.thought === undefined || part.thought === false),
+              )
+              .map((part) => part.text)
+              .join("")
+          : "",
         calls: e.toolCall?.functionCalls,
         done:
           content?.turnComplete && content.interactionStatus !== "IN_PROGRESS",
@@ -107,17 +124,17 @@ function router(key, model, preferences) {
       encodeURIComponent(model),
     headers: { Authorization: "Bearer " + key, "X-Title": "Opensky" },
     rate: 24000,
-    setup: () => ({
+    setup: (_handle, extraContext = "") => ({
       type: "session.update",
       session: {
         type: "realtime",
         output_modalities: ["audio"],
-        instructions: prompt(preferences),
+        instructions: prompt(preferences, extraContext),
         tools: [tool],
         audio: {
           input: {
             format: { type: "audio/pcm", rate: 24000 },
-            turn_detection: { type: "server_vad", silence_duration_ms: 260 },
+            turn_detection: { type: "server_vad", silence_duration_ms: 900 },
           },
         },
       },

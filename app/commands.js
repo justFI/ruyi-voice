@@ -30,6 +30,7 @@ const programs = {
   terminal: ["Terminal", "wt.exe"],
   steam: ["Steam", "steam.exe"],
   sourcetree: ["SourceTree", "SourceTree.exe"],
+  iphone_mirroring: ["iPhone Mirroring", ""],
 };
 const zhApps = {
   微信: "wechat",
@@ -58,6 +59,10 @@ const zhApps = {
   safari: "browser",
   steam: "steam",
   sourcetree: "sourcetree",
+  iphone镜像: "iphone_mirroring",
+  手机镜像: "iphone_mirroring",
+  "iphone 镜像": "iphone_mirroring",
+  "iphone mirroring": "iphone_mirroring",
   下载: "downloads",
   桌面: "desktop",
   文稿: "documents",
@@ -388,6 +393,7 @@ const actions = [
   "click",
   "double_click",
   "right_click",
+  "drag",
   "scroll",
   "press",
   "type",
@@ -403,7 +409,7 @@ const maxSteps = 8;
 const tool = {
   type: "function",
   name: "desktop",
-  description: `Perform 1–${maxSteps} ordered actions per call, including waits. All positions and dimensions use 0 to 1000 on each axis. Inspect the new screen before the next batch. Note: copy_region only copies a region to the user's clipboard and NEVER sends an image back to you—never use copy_region to zoom in or read text. Use 'open' or 'quit' directly for known apps. On multi-display setups, use 'switch_display' with text ("1", "2", "next", "primary", "left", "right") to capture and control another monitor. For 'press', ${SHORTCUT_FORMAT_HINT}`,
+  description: `Perform 1–${maxSteps} ordered actions per call, including waits. All positions and dimensions use 0 to 1000 on each axis. Inspect the new screen before the next batch. Note: copy_region only copies a region to the user's clipboard and NEVER sends an image back to you—never use copy_region to zoom in or read text. Use 'drag' with x,y (start) and toX,toY (end) to drag or swipe—never use 'click' as a substitute for swiping. Use 'open' or 'quit' directly only for listed macOS apps (never for mobile apps inside iPhone Mirroring). For iPhone Mirroring on macOS, use 'press' with primary+1 (Home Screen), primary+2 (App Switcher), or primary+3 (Spotlight search to open phone apps). On multi-display setups, use 'switch_display' with text ("1", "2", "next", "primary", "left", "right") to capture and control another monitor. For 'press', ${SHORTCUT_FORMAT_HINT}`,
   parameters: {
     type: "object",
     required: ["steps"],
@@ -429,6 +435,8 @@ const tool = {
             action: { type: "string", enum: actions },
             x: number,
             y: number,
+            toX: number,
+            toY: number,
             w: number,
             h: number,
             text: {
@@ -490,13 +498,18 @@ function validate(steps, platform = process.platform) {
     )
       throw Error("Wait 0.1–15 seconds");
     if (
-      ["move", "label", "line", "box", "copy_region"].includes(a) ||
+      ["move", "drag", "label", "line", "box", "copy_region"].includes(a) ||
       x != null ||
       y != null
     ) {
       if (![x, y].every((n) => Number.isFinite(n) && n >= 0 && n <= 1000))
         throw Error("Invalid position");
     }
+    if (
+      a === "drag" &&
+      ![s.toX, s.toY].every((n) => Number.isFinite(n) && n >= 0 && n <= 1000)
+    )
+      throw Error("Invalid drag target");
     if (
       ["box", "line", "copy_region"].includes(a) &&
       (![w, h].every((n) => Number.isFinite(n) && n > 0) ||

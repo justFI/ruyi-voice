@@ -237,6 +237,8 @@ function formatStep(s) {
       return "正在打开右键菜单";
     case "move":
       return "正在移动光标";
+    case "drag":
+      return "正在滑动/拖拽";
     case "scroll":
       return s.dy >= 0 ? "正在向下滚动页面" : "正在向上滚动页面";
     case "type":
@@ -829,7 +831,7 @@ async function act(steps, localOnly = false, quiet = false) {
   for (const s of validate(steps)) {
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
-    const pointerInput = a.includes("click") || a === "scroll";
+    const pointerInput = a.includes("click") || a === "scroll" || a === "drag";
     let observed;
     if (
       ![
@@ -977,6 +979,25 @@ async function act(steps, localOnly = false, quiet = false) {
         a === "double_click" ? 2 : 1,
       );
       ripple(last, bounds);
+    }
+    if (a === "drag") {
+      const target = mapNormalizedPoint(
+        { x: s.toX, y: s.toY },
+        bounds,
+        driver.hypr ? null : lastFrameSize,
+      );
+      if (typeof driver.drag === "function") {
+        await driver.drag(
+          mac || driver.hypr ? last : screen.dipToScreenPoint(last),
+          mac || driver.hypr ? target : screen.dipToScreenPoint(target),
+        );
+      } else {
+        await driver.move(
+          mac || driver.hypr ? target : screen.dipToScreenPoint(target),
+        );
+      }
+      last = target;
+      ripple(target, bounds);
     }
     if (a === "scroll") await driver.scroll(s.dy);
     if (a === "press") {
