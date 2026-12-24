@@ -18,6 +18,13 @@
           alt="Ruyi"
           title="Drag to move Ruyi"
         />
+        <div id="capsuleStatus" role="status" aria-live="polite">
+          <span id="capsuleDot"></span>
+          <span id="capsuleText">随时开口…</span>
+          <span class="capsuleWaves" aria-hidden="true"
+            ><i></i><i></i><i></i
+          ></span>
+        </div>
         <input
           id="prompt"
           dir="auto"
@@ -27,6 +34,30 @@
         />
         <button
           type="button"
+          id="typeBtn"
+          title="输入文字"
+          aria-label="输入文字"
+          aria-pressed="false"
+        >
+          <svg viewBox="0 0 24 24">
+            <rect x="3" y="6" width="18" height="12" rx="2.5" />
+            <path d="M7 10h.01M10.5 10h.01M14 10h.01M17 10h.01M8 14h8" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          id="guideBtn"
+          title="只指路不代点"
+          aria-label="只指路不代点"
+          aria-pressed="false"
+        >
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" />
+            <polygon points="15.5 8.5 13.5 13.5 8.5 15.5 10.5 10.5 15.5 8.5" />
+          </svg>
+        </button>
+        <button
+          type="button"
           id="historyBtn"
           title="过往指令"
           aria-label="过往指令"
@@ -34,6 +65,19 @@
           <svg viewBox="0 0 24 24">
             <circle cx="12" cy="12" r="9" />
             <path d="M12 7v5l3 2" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          id="debugBtn"
+          title="Debug 步骤视图"
+          aria-label="Debug 步骤视图"
+          aria-pressed="true"
+        >
+          <svg viewBox="0 0 24 24">
+            <rect x="3" y="4" width="18" height="16" rx="3" />
+            <path d="M8 9l3 3-3 3" />
+            <path d="M13 15h4" />
           </svg>
         </button>
         <button type="button" id="gear" title="Settings" aria-label="Settings">
@@ -64,6 +108,14 @@
           ><span class="waves"><i></i><i></i><i></i><i></i><i></i></span>
         </button>
       </form>
+      <div id="confirmBar" hidden role="alertdialog" aria-live="assertive">
+        <span class="confirmIcon" aria-hidden="true">⚠</span>
+        <span id="confirmText" dir="auto"></span>
+        <div class="confirmActions">
+          <button type="button" id="confirmNo">取消</button>
+          <button type="button" id="confirmYes" class="primary">继续</button>
+        </div>
+      </div>
       <div id="draft" hidden aria-live="polite">
         <span class="draftTag">语音草稿</span>
         <span id="draftText" dir="auto"></span>
@@ -92,6 +144,28 @@
       <div id="identity" hidden>
         <span id="dot"></span><span id="activeModel"></span
         ><span id="state"></span>
+        <div id="debugControls">
+          <select id="quickProvider" aria-label="模型切换" title="模型切换">
+            <option value="gemini">Gemini Live</option>
+            <option value="deepseek">DeepSeek</option>
+            <option value="trial">试用版</option>
+            <option value="chatgpt">Codex</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="custom">自定义</option>
+            <option value="magpie">Magpie</option>
+            <option value="routerlive">OR Live</option>
+            <option value="api">OpenAI</option>
+            <option value="vercel">Vercel</option>
+            <option value="studio">Studio</option>
+            <option value="ollama">Ollama</option>
+            <option value="minicpm">MiniCPM</option>
+          </select>
+          <select id="thinkingLevel" aria-label="思考程度" title="思考程度">
+            <option value="off">极速</option>
+            <option value="medium">标准</option>
+            <option value="high">深度</option>
+          </select>
+        </div>
       </div>
       <form id="settings" hidden>
         <header>
@@ -264,6 +338,27 @@
           <div class="row">
             <label>Show Ruyi</label><kbd id="shortcut"></kbd>
           </div>
+          <label class="row"
+            >经典输入框模式<input type="checkbox" id="classicBarToggle"
+          /></label>
+          <label class="row"
+            >只指路不代点（教学模式）<input
+              type="checkbox"
+              id="guideOnlyToggle"
+          /></label>
+          <label class="row"
+            >Debug 模式（实时显示模型与每一步）<input
+              type="checkbox"
+              id="debugModeToggle"
+          /></label>
+          <label class="row" for="thinkingLevelPref">
+            思考程度
+            <select id="thinkingLevelPref">
+              <option value="off">极速</option>
+              <option value="medium">标准</option>
+              <option value="high">深度</option>
+            </select>
+          </label>
           <label class="row" for="pointerMode">
             Pointer tolerance
             <select id="pointerMode" aria-describedby="pointerHint">

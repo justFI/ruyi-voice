@@ -173,6 +173,15 @@ class DeepSeek extends ChatCompletions {
     return { action: "append", text: clean };
   }
   options() {
+    if (this.thinkingLevel === "off") {
+      return { thinking: { type: "disabled" } };
+    }
+    if (this.thinkingLevel === "high") {
+      return {
+        thinking: { type: "enabled" },
+        reasoning_effort: "high",
+      };
+    }
     return {
       thinking: { type: "enabled" },
       reasoning_effort: "low",

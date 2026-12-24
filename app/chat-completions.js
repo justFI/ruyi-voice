@@ -453,6 +453,14 @@ class ChatCompletions {
         audio = null;
       }
       const userText = typeof text === "string" ? text.trim() : "";
+      if (userText && typeof this.scrollCollect === "function") {
+        const collectedReply = await this.scrollCollect(userText, turn.signal);
+        if (collectedReply !== null) {
+          if (turn.signal.aborted) return;
+          this.done(collectedReply);
+          return;
+        }
+      }
       const prepared = this.agent.prepareTurn({
         text: userText,
         hasRawAudio: Boolean(audio),

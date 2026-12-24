@@ -33,9 +33,10 @@
   box-shadow: 0 3px 16px #182b5650;
   background: #1765e8;
   width: max-content;
-  max-width: 36vw;
+  max-width: 48vw;
   max-height: calc(100vh - 16px);
   box-sizing: border-box;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
   overflow: hidden;
 }

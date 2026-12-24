@@ -84,6 +84,10 @@ const {
   createControlServer,
   defaultControlFilePath,
 } = require("./control-server");
+const {
+  matchScrollCollectRequest,
+  runScrollCollect,
+} = require("./scroll-collect");
 let visibility;
 let controlServer = null;
 const taskWaiters = new Map();
@@ -151,6 +155,11 @@ let bar,
   escapeTime = 0,
   idleTimer,
   clearMarks,
+  cursorHideTimer,
+  glowState = "idle",
+  cursorActive = false,
+  hasActiveMarks = false,
+  pendingConfirm = null,
   capturedDisplayId = null,
   desiredDisplayId = null,
   lastFrameSize = null;
@@ -301,11 +310,66 @@ ipcMain.handle("automaticUpdates", (_, enabled) => {
   config = next;
   updates.schedule(next.automaticUpdates);
 });
+ipcMain.handle("guideOnly", (_, enabled) => {
+  const next = { ...config, guideOnly: enabled === true };
+  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+  config = next;
+  ui("guideOnly", next.guideOnly);
+  return next.guideOnly;
+});
+ipcMain.handle("classicBar", (_, enabled) => {
+  const next = { ...config, classicBar: enabled === true };
+  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+  config = next;
+  ui("classicBar", next.classicBar);
+  return next.classicBar;
+});
+ipcMain.handle("debugMode", (_, enabled) => {
+  const next = { ...config, debugMode: enabled === true };
+  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+  config = next;
+  ui("debugMode", next.debugMode);
+  return next.debugMode;
+});
+ipcMain.handle("thinkingLevel", (_, level) => {
+  const normalized = ["off", "medium", "high"].includes(level)
+    ? level
+    : "medium";
+  const next = { ...config, thinkingLevel: normalized };
+  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+  config = next;
+  if (live) live.thinkingLevel = normalized;
+  ui("thinkingLevel", normalized);
+  return normalized;
+});
+ipcMain.handle("quickProvider", (_, nextProvider) => {
+  if (!nextProvider || typeof nextProvider !== "string") return provider();
+  const next = { ...config, provider: nextProvider };
+  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+  config = next;
+  if (live) {
+    live.close();
+    live = null;
+  }
+  ui("provider", nextProvider);
+  ui("model", modelSettings(next)[nextProvider] || "");
+  return nextProvider;
+});
+ipcMain.on("confirmDecision", (_, approved) => {
+  const settle = pendingConfirm;
+  pendingConfirm = null;
+  ui("confirmClear");
+  settle?.(approved === true);
+});
 function settings() {
   return {
     version: app.getVersion(),
     packaged: app.isPackaged,
     automaticUpdates: !!config.automaticUpdates,
+    guideOnly: !!config.guideOnly,
+    classicBar: !!config.classicBar,
+    debugMode: config.debugMode !== false,
+    thinkingLevel: config.thinkingLevel || "medium",
     provider: provider(),
     fallbackProvider: availableKey(config) || "trial",
     trial: trialStatus(config),
@@ -419,12 +483,12 @@ ipcMain.handle("testScreen", async () => {
   }
   return false;
 });
-function position(height) {
+function position(height, width = config.classicBar ? 480 : 340) {
   const a = primary().workArea;
   bar.setBounds({
-    x: Math.round(a.x + (a.width - 480) / 2),
+    x: Math.round(a.x + (a.width - width) / 2),
     y: a.y + 12,
-    width: 480,
+    width,
     height,
   });
 }
@@ -491,10 +555,23 @@ function cancel() {
   keyGuard.cancelRewatch();
   disarm();
   epoch++;
+  if (pendingConfirm) {
+    const settle = pendingConfirm;
+    pendingConfirm = null;
+    ui("confirmClear");
+    settle(false);
+  }
+  clearTimeout(clearMarks);
+  clearTimeout(cursorHideTimer);
+  glowState = "idle";
+  cursorActive = false;
+  hasActiveMarks = false;
   ui("cancel");
-  if (!overlay.isDestroyed()) {
-    overlay.hide();
+  if (overlay && !overlay.isDestroyed()) {
+    overlay.webContents.send("glow", "idle");
+    overlay.webContents.send("cursor", { hidden: true });
     overlay.webContents.send("clear");
+    overlay.hide();
   }
 }
 function stop(message = "") {
@@ -536,8 +613,13 @@ function finish(message) {
     /停止/.test(message || "") ? "stopped" : "done",
     message || "Done",
   );
-  if (message && message !== "Listening…") ui("reply", message);
-  else status(message);
+  if (message && message !== "Listening…") {
+    ui("reply", message);
+    if (!config.classicBar) {
+      showBubble({ text: message, tone: "info" });
+    }
+  } else status(message);
+  setGlow(voice ? "listening" : "idle");
   ui("busy", false);
   if (!voice) {
     unwatchEscape();
@@ -615,35 +697,127 @@ function syncOverlayBounds(bounds) {
     overlay.setBounds(bounds);
   }
 }
+function ensureOverlay(bounds) {
+  if (!overlay || overlay.isDestroyed()) return false;
+  syncOverlayBounds(bounds || targetDisplay().bounds);
+  overlay.showInactive();
+  return true;
+}
+function maybeHideOverlay() {
+  if (!overlay || overlay.isDestroyed()) return;
+  if (glowState === "idle" && !cursorActive && !hasActiveMarks) {
+    overlay.hide();
+  }
+}
+function setGlow(state, bounds) {
+  glowState = state || "idle";
+  if (!overlay || overlay.isDestroyed()) return;
+  if (glowState !== "idle") ensureOverlay(bounds);
+  overlay.webContents.send("glow", glowState);
+  if (glowState === "idle") maybeHideOverlay();
+}
+function showCursor(payload, bounds) {
+  if (!overlay || overlay.isDestroyed()) return;
+  clearTimeout(cursorHideTimer);
+  if (!payload || payload.hidden) {
+    cursorActive = false;
+    overlay.webContents.send("cursor", { hidden: true });
+    maybeHideOverlay();
+    return;
+  }
+  cursorActive = true;
+  ensureOverlay(bounds);
+  overlay.webContents.send("cursor", payload);
+  if (payload.state !== "confirming") {
+    cursorHideTimer = setTimeout(() => {
+      cursorActive = false;
+      if (overlay && !overlay.isDestroyed()) {
+        overlay.webContents.send("cursor", { hidden: true });
+        maybeHideOverlay();
+      }
+    }, 3200);
+  }
+}
+function showBubble(payload, bounds) {
+  if (!overlay || overlay.isDestroyed() || !payload?.text) return;
+  ensureOverlay(bounds);
+  overlay.webContents.send("bubble", payload);
+}
+function toNormalized(point, bounds) {
+  return {
+    x: Math.max(
+      0,
+      Math.min(1000, ((point.x - bounds.x) / bounds.width) * 1000),
+    ),
+    y: Math.max(
+      0,
+      Math.min(1000, ((point.y - bounds.y) / bounds.height) * 1000),
+    ),
+  };
+}
 function ripple(point, bounds) {
   if (!overlay || overlay.isDestroyed() || !bounds?.width || !bounds?.height)
     return;
-  const x = Math.max(
-    0,
-    Math.min(1000, ((point.x - bounds.x) / bounds.width) * 1000),
-  );
-  const y = Math.max(
-    0,
-    Math.min(1000, ((point.y - bounds.y) / bounds.height) * 1000),
-  );
-  syncOverlayBounds(bounds);
-  overlay.showInactive();
+  const { x, y } = toNormalized(point, bounds);
+  hasActiveMarks = true;
+  ensureOverlay(bounds);
   overlay.webContents.send("mark", { action: "ripple", x, y });
   clearTimeout(clearMarks);
   clearMarks = setTimeout(() => {
-    overlay.hide();
-    overlay.webContents.send("clear");
+    hasActiveMarks = false;
+    if (overlay && !overlay.isDestroyed()) {
+      overlay.webContents.send("clear");
+      maybeHideOverlay();
+    }
   }, 520);
 }
 function mark(s, bounds) {
-  syncOverlayBounds(bounds || targetDisplay().bounds);
-  overlay.showInactive();
+  hasActiveMarks = true;
+  ensureOverlay(bounds);
   overlay.webContents.send("mark", s);
   clearTimeout(clearMarks);
   clearMarks = setTimeout(() => {
-    overlay.hide();
-    overlay.webContents.send("clear");
+    hasActiveMarks = false;
+    if (overlay && !overlay.isDestroyed()) {
+      overlay.webContents.send("clear");
+      maybeHideOverlay();
+    }
   }, 7000);
+}
+function highRiskReason(step) {
+  if (step.action === "quit") return `即将退出「${step.text}」，是否继续？`;
+  if (step.action === "close_chrome_tabs")
+    return "即将关闭 Chrome 不活跃标签页，是否继续？";
+  if (
+    step.action === "press" &&
+    /^(primary|meta|ctrl)\+(q|w|delete|backspace)$/i.test(step.text || "")
+  ) {
+    return `即将执行敏感快捷键「${step.text}」，是否继续？`;
+  }
+  return "";
+}
+async function requestConfirm(reason, token, cursorPos, bounds) {
+  if (!bar || bar.isDestroyed() || !bar.isVisible()) return true;
+  setGlow("confirming", bounds);
+  if (cursorPos && bounds) {
+    const norm = toNormalized(cursorPos, bounds);
+    showCursor(
+      { x: norm.x, y: norm.y, label: reason, state: "confirming" },
+      bounds,
+    );
+  }
+  ui("confirm", { text: reason });
+  const approved = await new Promise((resolve) => {
+    pendingConfirm = resolve;
+  });
+  if (token !== epoch) throw Error("Cancelled");
+  if (!approved) {
+    setGlow(voice ? "listening" : "idle");
+    showCursor({ hidden: true });
+    throw Error("已取消该操作");
+  }
+  setGlow("acting", bounds);
+  return true;
 }
 async function frontmostAppInfo() {
   if (!mac) return { name: "", pid: 0 };
@@ -705,17 +879,91 @@ async function resolveCaptureDisplay() {
   syncOverlayBounds(target.bounds);
   return { display: target, needsSwitch };
 }
-function getDisplayContextSummary() {
-  if (driver.hypr) return "";
-  const displays = screen.getAllDisplays();
-  if (displays.length <= 1) return "";
-  const prim = primary();
-  return formatDisplaysSummary({
-    displays,
-    primaryDisplay: prim,
-    activeDisplayId: capturedDisplayId || desiredDisplayId || prim.id,
-    windows: safeWindows(),
+async function getDisplayContextSummary() {
+  const parts = [];
+  if (!driver.hypr) {
+    const displays = screen.getAllDisplays();
+    if (displays.length > 1) {
+      const prim = primary();
+      const summary = formatDisplaysSummary({
+        displays,
+        primaryDisplay: prim,
+        activeDisplayId: capturedDisplayId || desiredDisplayId || prim.id,
+        windows: safeWindows(),
+      });
+      if (summary) parts.push(summary);
+    }
+  }
+  if (
+    mac &&
+    typeof driver.listElements === "function" &&
+    typeof driver.formatElementsSummary === "function"
+  ) {
+    try {
+      const { pid } = await frontmostAppInfo();
+      if (pid > 0) {
+        const elements = driver.listElements(pid, {
+          maxElements: 45,
+          timeoutMs: 110,
+        });
+        const bounds = targetDisplay().bounds;
+        const elSummary = driver.formatElementsSummary(elements, bounds, 35);
+        if (elSummary) parts.push(elSummary);
+      }
+    } catch {}
+  }
+  return parts.join("\n\n");
+}
+async function maybeRunScrollCollect(input, signal) {
+  const match = matchScrollCollectRequest(input);
+  if (!match) return null;
+  const token = epoch;
+  busy = true;
+  ui("busy", true);
+  setGlow("acting");
+  watchEscape();
+  watchCtrlC();
+  const deepSeekKey = readKey("deepseek", config, safeStorage) || "";
+  const geminiKey = readKey("gemini", config, safeStorage) || "";
+  const thinkingLevel = config.thinkingLevel || "medium";
+  trace(
+    `🔄 启动滚动收集模式：目标 ${match.targetCount} 条（思考程度：${thinkingLevel}）`,
+  );
+  const res = await runScrollCollect({
+    targetCount: match.targetCount,
+    topic: match.topic,
+    dy: match.dy,
+    deepSeekKey,
+    geminiKey,
+    thinkingLevel,
+    isCancelled: () => token !== epoch || Boolean(signal?.aborted),
+    frame: async () => {
+      if (visibility.park()) await delay(65);
+      if (!driver.hypr) await resolveCaptureDisplay();
+      const img = await media("frame");
+      visibility?.restore();
+      return img;
+    },
+    scroll: async (dy) => {
+      const bounds = driver.hypr
+        ? await driver.monitor()
+        : targetDisplay().bounds;
+      showCursor(
+        {
+          x: 500,
+          y: 520,
+          label: "正在向下滚动收集…",
+          state: "acting",
+        },
+        bounds,
+      );
+      await driver.scroll(dy);
+    },
+    status: (text) => status(text),
+    trace: (text) => trace(text),
+    bubble: (text) => showBubble({ text, tone: "info", duration: 2400 }),
   });
+  return res.summary;
 }
 async function closeChromeTabs() {
   if (!mac) {
@@ -823,11 +1071,34 @@ async function act(steps, localOnly = false, quiet = false) {
   const mode = pointerMode(config.pointerMode);
   let last = await cursor(),
     result = "";
-  const check = async () => {
+  const check = async (expected) => {
     const current = await cursor();
     if (token !== epoch) throw Error("Cancelled");
+    if (expected && movedDuringAction(mode, expected, current)) {
+      setGlow("paused", bounds);
+      showBubble(
+        {
+          text: "检测到你在移动鼠标，已暂停礼让",
+          tone: "warn",
+          duration: 1800,
+        },
+        bounds,
+      );
+      let prev = current;
+      const deadline = Date.now() + 900;
+      while (Date.now() < deadline) {
+        await delay(140);
+        if (token !== epoch) throw Error("Cancelled");
+        const next = await cursor();
+        if (!movedDuringAction(mode, prev, next)) break;
+        prev = next;
+      }
+      setGlow("acting", bounds);
+      return await cursor();
+    }
     return current;
   };
+  setGlow("acting", bounds);
   for (const s of validate(steps)) {
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
@@ -851,6 +1122,48 @@ async function act(steps, localOnly = false, quiet = false) {
       const label = formatStep(s);
       status(label);
       trace(label);
+    }
+    const risk = highRiskReason(s);
+    if (risk && !localOnly) {
+      await requestConfirm(risk, token, null, bounds);
+    }
+    if (config.guideOnly && (a.includes("click") || a === "drag")) {
+      const targetPt =
+        s.x != null
+          ? mapNormalizedPoint(s, bounds, driver.hypr ? null : lastFrameSize)
+          : last;
+      const norm = toNormalized(targetPt, bounds);
+      const guideText =
+        a === "right_click"
+          ? "请右键这里"
+          : a === "double_click"
+            ? "请双击这里"
+            : a === "drag"
+              ? "请从这里拖拽"
+              : "请点击这里";
+      showCursor(
+        {
+          x: norm.x,
+          y: norm.y,
+          pulse: true,
+          label: guideText,
+          state: "acting",
+        },
+        bounds,
+      );
+      mark(
+        {
+          action: "box",
+          x: Math.max(0, norm.x - 24),
+          y: Math.max(0, norm.y - 24),
+          w: 48,
+          h: 48,
+        },
+        bounds,
+      );
+      mark({ action: "label", x: norm.x, y: norm.y, text: guideText }, bounds);
+      result = "已为你标出目标位置（只指路模式）";
+      continue;
     }
     if (["label", "box", "line"].includes(a)) {
       mark(s, bounds);
@@ -938,47 +1251,89 @@ async function act(steps, localOnly = false, quiet = false) {
     }
     if (mac && !systemPreferences.isTrustedAccessibilityClient(false))
       throw Error("Allow Accessibility in Settings to control apps.");
+    const canNonStealClick =
+      a.includes("click") &&
+      typeof driver.clickWithoutSteal === "function" &&
+      !config.slow;
+    let actionTarget = last;
     if (s.x != null && (a === "move" || pointerInput)) {
       const p = mapNormalizedPoint(
         s,
         bounds,
         driver.hypr ? null : lastFrameSize,
       );
-      const start = last;
-      const frames = config.slow ? 16 : 1;
-      for (let i = 1; i <= frames; i++) {
-        await check();
-        last = {
-          x: Math.round(start.x + ((p.x - start.x) * i) / frames),
-          y: Math.round(start.y + ((p.y - start.y) * i) / frames),
-        };
-        await driver.move(
-          mac || driver.hypr ? last : screen.dipToScreenPoint(last),
-        );
-        if (frames > 1) await delay(12);
+      actionTarget = p;
+      const norm = toNormalized(p, bounds);
+      showCursor(
+        {
+          x: norm.x,
+          y: norm.y,
+          pulse: a.includes("click"),
+          label: quiet ? "" : formatStep(s),
+          state: "acting",
+        },
+        bounds,
+      );
+      if (!canNonStealClick) {
+        const start = last;
+        const frames = config.slow ? 16 : 1;
+        for (let i = 1; i <= frames; i++) {
+          await check(i > 1 ? last : null);
+          last = {
+            x: Math.round(start.x + ((p.x - start.x) * i) / frames),
+            y: Math.round(start.y + ((p.y - start.y) * i) / frames),
+          };
+          await driver.move(
+            mac || driver.hypr ? last : screen.dipToScreenPoint(last),
+          );
+          if (frames > 1) await delay(12);
+        }
+        if (a.includes("click")) await delay(20);
+        if (
+          a.includes("click") ||
+          (a === "scroll" && process.platform === "win32")
+        )
+          observed = await check(last);
       }
-      if (a.includes("click")) await delay(20);
-      if (
-        a.includes("click") ||
-        (a === "scroll" && process.platform === "win32")
-      )
-        observed = await check();
     }
     if (pointerInput) {
-      if (visibility.park(last)) {
+      if (visibility.park(actionTarget)) {
         await delay(45);
         observed = await check();
       }
-      if (process.platform === "win32")
-        alignWindowsPointer(last, observed, screen, driver.move);
+      if (process.platform === "win32" && !canNonStealClick)
+        alignWindowsPointer(actionTarget, observed, screen, driver.move);
     }
     if (a.includes("click")) {
-      await driver.click(
-        last,
-        a === "right_click" ? "right" : "left",
-        a === "double_click" ? 2 : 1,
-      );
-      ripple(last, bounds);
+      const button = a === "right_click" ? "right" : "left";
+      const count = a === "double_click" ? 2 : 1;
+      if (canNonStealClick) {
+        const clickRes = await driver.clickWithoutSteal(
+          actionTarget.x,
+          actionTarget.y,
+          {
+            button,
+            count,
+            allowAX: true,
+            deferRestore: true,
+          },
+        );
+        if (clickRes?.method === "warp-restore") {
+          await delay(55);
+          clickRes.restore?.();
+        }
+        if (!quiet && config.debugMode !== false) {
+          trace(
+            clickRes?.method === "ax"
+              ? "🖱 点击方式：控件直达（0 抢鼠标）"
+              : "🖱 点击方式：瞬移点击 + 秒归位",
+          );
+        }
+        last = await cursor();
+      } else {
+        await driver.click(actionTarget, button, count);
+      }
+      ripple(actionTarget, bounds);
     }
     if (a === "drag") {
       const target = mapNormalizedPoint(
@@ -1121,6 +1476,9 @@ function connect() {
     getTrialRemaining: () => trialStatus(config).remainingMs,
     onTrialExpired: () => ui("trialExpired", trialStatus(config)),
     speed: config.speed,
+    thinkingLevel: config.thinkingLevel || "medium",
+    tryMatchScrollCollect: (text) => matchScrollCollectRequest(text),
+    scrollCollect: (text, signal) => maybeRunScrollCollect(text, signal),
     selected: (model) => ui("model", model),
     audioEnabled: !!config.routerAudio,
     language: languageCode(config.language),
@@ -1157,6 +1515,7 @@ function connect() {
     status: (text) => {
       busy = true;
       ui("busy", true);
+      setGlow("acting");
       watchEscape();
       watchCtrlC();
       status(text);
@@ -1266,14 +1625,31 @@ ipcMain.handle("save", (_, prefs) => {
   }
   return settings();
 });
-ipcMain.on("resize", (_, h) => {
+ipcMain.on("resize", (_, payload) => {
   if (bar.isDestroyed()) return;
-  const height = Math.max(82, Math.min(670, Math.ceil(h)));
+  const rawHeight =
+    payload && typeof payload === "object" ? payload.height : payload;
+  const rawWidth =
+    payload && typeof payload === "object" && payload.width
+      ? payload.width
+      : 480;
+  const width = Math.max(260, Math.min(520, Math.ceil(rawWidth)));
+  const height = Math.max(64, Math.min(670, Math.ceil(rawHeight)));
   const bounds = bar.getBounds();
   const area = screen.getDisplayMatching(bounds).workArea;
+  const centerX = bounds.x + bounds.width / 2;
+  const x = Math.max(
+    area.x,
+    Math.min(Math.round(centerX - width / 2), area.x + area.width - width),
+  );
   const y = Math.max(area.y, Math.min(bounds.y, area.y + area.height - height));
-  if (bounds.height !== height || bounds.y !== y)
-    bar.setBounds({ ...bounds, y, width: 480, height });
+  if (
+    bounds.width !== width ||
+    bounds.height !== height ||
+    bounds.x !== x ||
+    bounds.y !== y
+  )
+    bar.setBounds({ x, y, width, height });
 });
 ipcMain.on("stop", () => stop());
 ipcMain.on("settingsOpen", () => {
@@ -1342,6 +1718,7 @@ ipcMain.handle("voice", async (_, automatic = false) => {
   ui("busy", false);
   tray.setToolTip(listeningTip());
   watchEscape();
+  setGlow("listening");
   status("Listening…");
   return { capture: !driver.hypr, rate: client.rate || 24000 };
 });
@@ -1393,6 +1770,7 @@ async function runCommand(input, { source = "text", onStart } = {}) {
   const token = epoch;
   busy = true;
   ui("busy", true);
+  setGlow("acting");
   try {
     await release();
     if (token !== epoch) return entry;
@@ -1416,6 +1794,9 @@ async function runCommand(input, { source = "text", onStart } = {}) {
         shortcuts.completed(step);
         finish(result || "Done");
       }
+    } else if (matchScrollCollectRequest(input)) {
+      const summary = await maybeRunScrollCollect(input);
+      if (token === epoch) finish(summary || "Done");
     } else {
       const client = connect();
       await client.ask(input).catch((e) => client.fail(e.message));
@@ -1591,13 +1972,14 @@ else
     );
     overlay = windowFor("overlay", { focusable: false, ...primary().bounds });
     overlay.setIgnoreMouseEvents(true);
+    const initialWidth = config.classicBar ? 480 : 340;
     bar = windowFor("bar", {
-      width: 480,
-      height: 94,
+      width: initialWidth,
+      height: 82,
       ...(mac ? { type: "panel" } : {}),
     });
     visibility = new Visibility(bar);
-    position(94);
+    position(82, initialWidth);
     if (process.platform === "win32")
       setInterval(() => {
         if (!bar.isFocused()) previous = driver.active();
@@ -1712,7 +2094,8 @@ else
       lastFrameSize = null;
       ui("release");
       if (!overlay.isDestroyed()) overlay.setBounds(primary().bounds);
-      position(bar.getBounds().height);
+      const b = bar.getBounds();
+      position(b.height, b.width);
     };
     screen.on("display-metrics-changed", onDisplayChange);
     screen.on("display-added", onDisplayChange);

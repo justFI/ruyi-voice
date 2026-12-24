@@ -2,6 +2,132 @@ const $ = (id) => document.getElementById(id);
 const input = $("prompt");
 const defaultPrompt = input.placeholder;
 let wording;
+let classicBar = false;
+let guideOnly = false;
+let debugMode = true;
+let thinkingLevel = "medium";
+let currentProvider = "";
+let capsuleExpanded = false;
+let lastStatusText = "";
+function isCompactCapsule() {
+  return (
+    !classicBar &&
+    !capsuleExpanded &&
+    $("settings").hidden &&
+    $("historyPanel").hidden &&
+    $("confirmBar").hidden
+  );
+}
+function hasVisibleDebugPanel() {
+  if (!debugMode) return false;
+  return (
+    !$("identity").hidden ||
+    !$("trace").hidden ||
+    !$("response").hidden ||
+    ($("debugControls") && !$("debugControls").hidden)
+  );
+}
+function sendResize() {
+  const main = document.querySelector("main");
+  if (!main) return;
+  sky.send("resize", {
+    width: isCompactCapsule() && !hasVisibleDebugPanel() ? 340 : 480,
+    height: main.offsetHeight + 32,
+  });
+}
+function syncCapsuleMode() {
+  const compact = isCompactCapsule();
+  document.body.classList.toggle("capsule", compact);
+  document.body.classList.toggle("classic", classicBar);
+  document.body.classList.toggle("expanded", capsuleExpanded);
+  document.body.classList.toggle("debug", debugMode);
+  const typeBtn = $("typeBtn");
+  if (typeBtn) {
+    typeBtn.classList.toggle("active", capsuleExpanded && !classicBar);
+    typeBtn.setAttribute(
+      "aria-pressed",
+      String(capsuleExpanded && !classicBar),
+    );
+    typeBtn.title = capsuleExpanded ? "收起输入框" : "输入文字";
+    typeBtn.setAttribute("aria-label", typeBtn.title);
+  }
+  const guideBtn = $("guideBtn");
+  if (guideBtn) {
+    guideBtn.classList.toggle("active", guideOnly);
+    guideBtn.setAttribute("aria-pressed", String(guideOnly));
+  }
+  const debugBtn = $("debugBtn");
+  if (debugBtn) {
+    debugBtn.classList.toggle("active", debugMode);
+    debugBtn.setAttribute("aria-pressed", String(debugMode));
+  }
+  const classicToggle = $("classicBarToggle");
+  if (classicToggle && !classicToggle.disabled) {
+    classicToggle.checked = classicBar;
+  }
+  const guideToggle = $("guideOnlyToggle");
+  if (guideToggle && !guideToggle.disabled) {
+    guideToggle.checked = guideOnly;
+  }
+  const debugToggle = $("debugModeToggle");
+  if (debugToggle && !debugToggle.disabled) {
+    debugToggle.checked = debugMode;
+  }
+  sendResize();
+}
+function setClassicBar(enabled) {
+  classicBar = Boolean(enabled);
+  if (classicBar) capsuleExpanded = false;
+  syncCapsuleMode();
+}
+function setGuideOnly(enabled) {
+  guideOnly = Boolean(enabled);
+  refresh();
+}
+function setDebugMode(enabled) {
+  debugMode = Boolean(enabled);
+  syncCapsuleMode();
+}
+function setThinkingLevel(level) {
+  const normalized = ["off", "medium", "high"].includes(level)
+    ? level
+    : "medium";
+  thinkingLevel = normalized;
+  const quick = $("thinkingLevel");
+  if (quick && !quick.disabled) quick.value = normalized;
+  const pref = $("thinkingLevelPref");
+  if (pref && !pref.disabled) pref.value = normalized;
+}
+function setQuickProvider(provider) {
+  if (!provider) return;
+  currentProvider = provider;
+  const quick = $("quickProvider");
+  if (quick && !quick.disabled) {
+    if (!Array.from(quick.options).some((o) => o.value === provider)) {
+      quick.add(new Option(provider, provider));
+    }
+    quick.value = provider;
+  }
+}
+function setCapsuleExpanded(expanded, focusInput = false) {
+  if (classicBar) return;
+  capsuleExpanded = Boolean(expanded);
+  syncCapsuleMode();
+  if (capsuleExpanded && focusInput) {
+    input.focus();
+  }
+}
+function showConfirm(text) {
+  $("confirmText").textContent = text || "是否继续此操作？";
+  $("confirmBar").hidden = false;
+  syncCapsuleMode();
+}
+function clearConfirm() {
+  if ($("confirmBar").hidden) return;
+  $("confirmBar").hidden = true;
+  $("confirmText").textContent = "";
+  syncCapsuleMode();
+}
 function applyLanguage(settings) {
   const entry = settings.languages.find((l) => l.id === settings.language);
   wording = entry?.status;
@@ -10,6 +136,22 @@ function applyLanguage(settings) {
     entry?.examples && entry.id !== "en"
       ? "“" + entry.examples[0] + "”"
       : defaultPrompt;
+  if (typeof settings?.classicBar === "boolean") {
+    classicBar = settings.classicBar;
+    if (classicBar) capsuleExpanded = false;
+  }
+  if (typeof settings?.guideOnly === "boolean") {
+    guideOnly = settings.guideOnly;
+  }
+  if (settings) {
+    debugMode = settings.debugMode !== false;
+  }
+  if (settings?.thinkingLevel) {
+    setThinkingLevel(settings.thinkingLevel);
+  }
+  if (settings?.provider) {
+    setQuickProvider(settings.provider);
+  }
   refresh();
 }
 let voice = false,
@@ -51,9 +193,17 @@ function playSpeech(bytes) {
 }
 const video = document.createElement("video");
 video.muted = true;
-new ResizeObserver(() =>
-  sky.send("resize", document.querySelector("main").offsetHeight + 32),
-).observe(document.querySelector("main"));
+new ResizeObserver(() => sendResize()).observe(document.querySelector("main"));
+new MutationObserver(() => {
+  if (!$("settings").hidden && typeof prefs !== "undefined" && prefs) {
+    if (typeof prefs.classicBar === "boolean") classicBar = prefs.classicBar;
+    if (typeof prefs.guideOnly === "boolean") guideOnly = prefs.guideOnly;
+    debugMode = prefs.debugMode !== false;
+    if (prefs.thinkingLevel) setThinkingLevel(prefs.thinkingLevel);
+    if (prefs.provider) setQuickProvider(prefs.provider);
+  }
+  syncCapsuleMode();
+}).observe($("settings"), { attributes: true, attributeFilter: ["hidden"] });
 function refresh() {
   const text = !!input.value.trim();
   $("go").classList.toggle("text", text);
@@ -71,6 +221,28 @@ function refresh() {
         ? wording?.working || "Working"
         : "";
   $("identity").classList.toggle("listening", voice);
+  const capsuleStatus = $("capsuleStatus");
+  const capsuleText = $("capsuleText");
+  if (capsuleStatus && capsuleText) {
+    capsuleStatus.classList.toggle("listening", voice);
+    capsuleStatus.classList.toggle("working", busy && !voice);
+    capsuleText.textContent = activityText
+      ? activityText
+      : voice
+        ? wording?.listening
+          ? wording.listening + "…"
+          : "正在聆听…"
+        : busy
+          ? wording?.working
+            ? wording.working + "…"
+            : "正在处理…"
+          : lastStatusText
+            ? lastStatusText
+            : guideOnly
+              ? "指路模式"
+              : "随时开口…";
+  }
+  syncCapsuleMode();
 }
 function isTransientStatus(text) {
   return /^(?:Listening…|Looking…|Thinking…|Checking…|Connecting|Transcribing|Preparing|Loading|click…|scroll…|move…|type…|press…|open…|wait…|double click…|right click…)/.test(
@@ -81,6 +253,7 @@ function status(text) {
   if (!text) {
     hasReply = false;
     activityText = "";
+    lastStatusText = "";
     $("response").hidden = true;
     $("answer").textContent = "";
     refresh();
@@ -95,16 +268,20 @@ function status(text) {
     return;
   }
   if ($("settings").hidden) $("response").hidden = false;
-  $("answer").textContent =
+  const formatted =
     wording && text === "Listening…"
       ? wording.listening + "…"
       : wording && text === "Done"
         ? wording.done
         : text;
+  $("answer").textContent = formatted;
   $("answer").scrollTop = $("answer").scrollHeight;
+  lastStatusText = text === "Done" ? "" : formatted;
+  refresh();
 }
 function showReply(text) {
   activityText = "";
+  lastStatusText = "";
   hasReply = Boolean(text);
   $("response").hidden = !text || !$("settings").hidden;
   $("answer").textContent =
@@ -118,14 +295,16 @@ function addTrace(text) {
   const item = document.createElement("li");
   item.textContent = text;
   list.append(item);
-  while (list.childElementCount > 40) list.firstChild.remove();
+  while (list.childElementCount > 60) list.firstChild.remove();
   if ($("settings").hidden) list.hidden = false;
   list.scrollTop = list.scrollHeight;
+  sendResize();
 }
 function clearTrace() {
   const list = $("trace");
   list.replaceChildren();
   list.hidden = true;
+  sendResize();
 }
 function formatClock(ms) {
   const d = new Date(ms);
@@ -165,6 +344,7 @@ function renderHistory(items) {
     rerun.textContent = "重跑";
     rerun.onclick = () => {
       $("historyPanel").hidden = true;
+      syncCapsuleMode();
       sky.send("command", entry.command);
     };
     top.append(cmd, rerun);
@@ -205,21 +385,143 @@ async function toggleHistory() {
   const panel = $("historyPanel");
   if (!panel.hidden) {
     panel.hidden = true;
-    input.focus();
+    syncCapsuleMode();
+    if (classicBar || capsuleExpanded) input.focus();
     return;
   }
   const items = await sky.invoke("history");
   renderHistory(items);
   panel.hidden = false;
+  syncCapsuleMode();
 }
 $("historyBtn").onclick = () => toggleHistory().catch(fail);
 $("closeHistoryBtn").onclick = () => {
   $("historyPanel").hidden = true;
-  input.focus();
+  syncCapsuleMode();
+  if (classicBar || capsuleExpanded) input.focus();
 };
 $("clearHistoryBtn").onclick = async () => {
   const items = await sky.invoke("clearHistory");
   renderHistory(items);
+};
+$("typeBtn").onclick = () => {
+  setCapsuleExpanded(!capsuleExpanded, !capsuleExpanded);
+};
+async function toggleGuideOnly(next) {
+  const btn = $("guideBtn");
+  const toggle = $("guideOnlyToggle");
+  btn.disabled = true;
+  if (toggle) toggle.disabled = true;
+  try {
+    await sky.invoke("guideOnly", next);
+    setGuideOnly(next);
+    if (typeof prefs !== "undefined" && prefs) prefs.guideOnly = next;
+  } catch (e) {
+    setGuideOnly(guideOnly);
+    fail(e);
+  } finally {
+    btn.disabled = false;
+    if (toggle) toggle.disabled = false;
+  }
+}
+$("guideBtn").onclick = () => toggleGuideOnly(!guideOnly);
+$("guideOnlyToggle").onchange = () =>
+  toggleGuideOnly($("guideOnlyToggle").checked);
+async function toggleDebugMode(next) {
+  const btn = $("debugBtn");
+  const toggle = $("debugModeToggle");
+  if (btn) btn.disabled = true;
+  if (toggle) toggle.disabled = true;
+  try {
+    await sky.invoke("debugMode", next);
+    setDebugMode(next);
+    if (typeof prefs !== "undefined" && prefs) prefs.debugMode = next;
+  } catch (e) {
+    setDebugMode(debugMode);
+    fail(e);
+  } finally {
+    if (btn) btn.disabled = false;
+    if (toggle) toggle.disabled = false;
+  }
+}
+$("debugBtn").onclick = () => toggleDebugMode(!debugMode);
+$("debugModeToggle").onchange = () =>
+  toggleDebugMode($("debugModeToggle").checked);
+async function changeThinkingLevel(next) {
+  const quick = $("thinkingLevel");
+  const pref = $("thinkingLevelPref");
+  if (quick) quick.disabled = true;
+  if (pref) pref.disabled = true;
+  try {
+    await sky.invoke("thinkingLevel", next);
+    setThinkingLevel(next);
+    if (typeof prefs !== "undefined" && prefs) {
+      prefs.thinkingLevel = thinkingLevel;
+    }
+  } catch (e) {
+    setThinkingLevel(thinkingLevel);
+    fail(e);
+  } finally {
+    if (quick) quick.disabled = false;
+    if (pref) pref.disabled = false;
+  }
+}
+$("thinkingLevel").onchange = () =>
+  changeThinkingLevel($("thinkingLevel").value);
+$("thinkingLevelPref").onchange = () =>
+  changeThinkingLevel($("thinkingLevelPref").value);
+$("quickProvider").onchange = async () => {
+  const select = $("quickProvider");
+  const next = select.value;
+  const prev =
+    currentProvider || (typeof prefs !== "undefined" ? prefs?.provider : "");
+  select.disabled = true;
+  try {
+    const res = await sky.invoke("quickProvider", next);
+    const appliedProvider =
+      (res && typeof res === "object" && res.provider) || next;
+    const appliedModel =
+      (res && typeof res === "object" && res.model) ||
+      (typeof prefs !== "undefined" ? prefs?.models?.[appliedProvider] : "");
+    setQuickProvider(appliedProvider);
+    if (typeof prefs !== "undefined" && prefs) {
+      prefs.provider = appliedProvider;
+      if (appliedModel && prefs.models) {
+        prefs.models[appliedProvider] = appliedModel;
+      }
+    }
+    if (typeof displayModel === "function") {
+      displayModel(appliedProvider, appliedModel);
+    }
+  } catch (e) {
+    if (prev) setQuickProvider(prev);
+    fail(e);
+  } finally {
+    select.disabled = false;
+  }
+};
+$("classicBarToggle").onchange = async () => {
+  const toggle = $("classicBarToggle");
+  const next = toggle.checked;
+  toggle.disabled = true;
+  try {
+    await sky.invoke("classicBar", next);
+    setClassicBar(next);
+    if (typeof prefs !== "undefined" && prefs) prefs.classicBar = next;
+  } catch (e) {
+    toggle.checked = classicBar;
+    fail(e);
+  } finally {
+    toggle.disabled = false;
+  }
+};
+$("confirmYes").onclick = () => {
+  clearConfirm();
+  sky.send("confirmDecision", true);
+};
+$("confirmNo").onclick = () => {
+  clearConfirm();
+  sky.send("confirmDecision", false);
 };
 function fail(e) {
   status(
@@ -296,6 +598,7 @@ $("command").onsubmit = async (e) => {
     $("historyPanel").hidden = true;
     sky.send("command", input.value);
     input.value = "";
+    if (!classicBar) capsuleExpanded = false;
     refresh();
   } else if (voice) sky.send("stop");
   else await beginVoice();
@@ -316,9 +619,39 @@ $("stop").onclick = () => sky.send("stop");
 document.onkeydown = (e) => {
   if (e.isComposing) return;
   if (e.key === "Escape") {
-    if (!$("settings").hidden) $("back").click();
+    if (!$("confirmBar").hidden) {
+      clearConfirm();
+      sky.send("confirmDecision", false);
+    } else if (!$("settings").hidden) $("back").click();
     else if (!$("historyPanel").hidden) $("closeHistoryBtn").click();
+    else if (!classicBar && capsuleExpanded) setCapsuleExpanded(false);
     else sky.send("hide");
+    return;
+  }
+  if (
+    !classicBar &&
+    !capsuleExpanded &&
+    $("settings").hidden &&
+    $("historyPanel").hidden &&
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.altKey
+  ) {
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (e.key === " " && tag === "BUTTON") return;
+    if (e.key === "Process") {
+      setCapsuleExpanded(true, true);
+      return;
+    }
+    if (e.key.length === 1) {
+      e.preventDefault();
+      setCapsuleExpanded(true, true);
+      input.value += e.key;
+      input.setSelectionRange(input.value.length, input.value.length);
+      refresh();
+      if (input.value.length === 1) sky.send("warm");
+    }
   }
 };
 function capture() {
@@ -404,6 +737,10 @@ async function media(kind, arg) {
   };
 }
 sky.on("ui", async (name, data) => {
+  if (name && typeof name === "object" && typeof name.type === "string") {
+    data = name;
+    name = name.type;
+  }
   if (name === "updateProgress") {
     $("checkUpdates").disabled = !!data;
     $("updateStatus").textContent = data || "Updates from GitHub";
@@ -422,7 +759,7 @@ sky.on("ui", async (name, data) => {
       displayModel(prefs.provider, data);
       break;
     case "focus":
-      input.focus();
+      if (classicBar || capsuleExpanded) input.focus();
       break;
     case "status":
       status(data);
@@ -434,6 +771,52 @@ sky.on("ui", async (name, data) => {
       activityText = data || "";
       refresh();
       break;
+    case "confirm":
+      showConfirm(typeof data === "string" ? data : data?.text);
+      break;
+    case "confirmClear":
+      clearConfirm();
+      break;
+    case "guideOnly":
+      setGuideOnly(typeof data === "boolean" ? data : Boolean(data?.enabled));
+      if (typeof prefs !== "undefined" && prefs) prefs.guideOnly = guideOnly;
+      break;
+    case "classicBar":
+      setClassicBar(typeof data === "boolean" ? data : Boolean(data?.enabled));
+      if (typeof prefs !== "undefined" && prefs) prefs.classicBar = classicBar;
+      break;
+    case "debugMode":
+      setDebugMode(typeof data === "boolean" ? data : data?.enabled !== false);
+      if (typeof prefs !== "undefined" && prefs) prefs.debugMode = debugMode;
+      break;
+    case "thinkingLevel":
+      setThinkingLevel(
+        typeof data === "string"
+          ? data
+          : data?.level || data?.thinkingLevel || "medium",
+      );
+      if (typeof prefs !== "undefined" && prefs) {
+        prefs.thinkingLevel = thinkingLevel;
+      }
+      break;
+    case "provider": {
+      const p = typeof data === "string" ? data : data?.provider;
+      const m =
+        typeof data === "object" && data?.model
+          ? data.model
+          : typeof prefs !== "undefined"
+            ? prefs?.models?.[p]
+            : "";
+      if (p) {
+        setQuickProvider(p);
+        if (typeof prefs !== "undefined" && prefs) {
+          prefs.provider = p;
+          if (m && prefs.models) prefs.models[p] = m;
+        }
+        if (typeof displayModel === "function") displayModel(p, m);
+      }
+      break;
+    }
     case "draft":
       $("draftText").textContent = data || "";
       $("draft").hidden = !data || !$("settings").hidden;
@@ -485,4 +868,6 @@ sky.on("ui", async (name, data) => {
       }
   }
 });
-input.focus();
+setThinkingLevel(thinkingLevel);
+syncCapsuleMode();
+if (classicBar || capsuleExpanded) input.focus();

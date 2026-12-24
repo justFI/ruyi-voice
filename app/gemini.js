@@ -551,6 +551,30 @@ class Gemini {
       }
       if (turn.pending) return;
       if (this.streaming && turn.userText) this.ensureVoiceRecorded(turn);
+      if (
+        turn.rounds === 0 &&
+        turn.userText &&
+        typeof this.scrollCollect === "function"
+      ) {
+        const userRequest = turn.userText;
+        const collectedCheck = this.tryMatchScrollCollect?.(userRequest);
+        if (collectedCheck) {
+          this.stopPlay?.();
+          turn.controller.abort();
+          this.turn = null;
+          clearTimeout(this.timer);
+          void this.scrollCollect(userRequest)
+            .then((summary) => {
+              if (summary !== null) this.done(summary);
+            })
+            .catch((err) => {
+              if (!/Cancelled/i.test(err?.message || "")) {
+                this.done(err?.message || "滚动总结已停止");
+              }
+            });
+          return;
+        }
+      }
       const finalReply = restoreSpacedReply(turn).trim() || "Done";
       this.recordTurn(turn, finalReply, false);
       turn.controller.abort();

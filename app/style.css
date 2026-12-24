@@ -46,12 +46,180 @@ footer,
   padding: 9px 10px 9px 14px;
   -webkit-app-region: drag;
 }
+#capsuleStatus {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  -webkit-app-region: drag;
+}
+#capsuleDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+  opacity: 0.65;
+  flex: none;
+  transition:
+    background 0.2s ease,
+    opacity 0.2s ease;
+}
+#capsuleStatus.listening {
+  color: var(--ink);
+}
+#capsuleStatus.listening #capsuleDot {
+  background: #16b77d;
+  opacity: 1;
+  box-shadow: 0 0 0 3px #16b77d2e;
+}
+#capsuleStatus.working {
+  color: var(--ink);
+}
+#capsuleStatus.working #capsuleDot {
+  background: var(--blue);
+  opacity: 1;
+  animation: capsulePulse 1s infinite alternate;
+}
+@keyframes capsulePulse {
+  to {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+#capsuleText {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.capsuleWaves {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  height: 14px;
+  flex: none;
+}
+#capsuleStatus.listening .capsuleWaves {
+  display: flex;
+}
+.capsuleWaves i {
+  height: 11px;
+  width: 2px;
+  background: #16b77d;
+  border-radius: 2px;
+  animation: pulse 0.65s infinite alternate;
+}
+.capsuleWaves i:nth-child(2) {
+  height: 14px;
+  animation-delay: -0.35s;
+}
+body.classic #typeBtn,
+body.classic #capsuleStatus,
+body.expanded #capsuleStatus {
+  display: none !important;
+}
+body:not(.classic):not(.expanded) #prompt {
+  display: none !important;
+}
+body:not(.classic):not(.expanded) #capsuleStatus {
+  display: flex;
+}
+body:not(.classic):not(.expanded):not(.debug) #response,
+body:not(.classic):not(.expanded):not(.debug) #trace,
+body:not(.classic):not(.expanded):not(.debug) #identity {
+  display: none !important;
+}
+body.capsule main {
+  margin: 10px 10px 16px;
+  border-radius: 999px;
+}
+body.capsule.debug main {
+  border-radius: 22px;
+}
+body.capsule #command {
+  padding: 6px 7px 6px 10px;
+  gap: 3px;
+}
+body.capsule #command img {
+  width: 26px;
+  height: 26px;
+  margin-right: 1px;
+}
+body.capsule #command button {
+  width: 26px;
+  height: 26px;
+  padding: 5px;
+}
+body.capsule #command svg {
+  width: 16px;
+  height: 16px;
+}
+body.capsule #command #go {
+  width: 32px;
+  height: 32px;
+  padding: 6px;
+}
+#guideBtn.active,
+#typeBtn.active,
+#debugBtn.active {
+  color: var(--blue);
+  background: light-dark(#155ee91a, #89b6ff26);
+}
+#confirmBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 12px 10px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: light-dark(#fff7e6, #3d2c14);
+  border: 1px solid light-dark(#f2c26b, #8a6220);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: light-dark(#6b4108, #ffe0a3);
+}
+.confirmIcon {
+  flex: none;
+  font-size: 14px;
+  line-height: 1;
+}
+#confirmText {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+  user-select: text;
+}
+.confirmActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.confirmActions button {
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+#confirmNo {
+  background: light-dark(#0000000d, #ffffff14);
+  color: inherit;
+}
+#confirmNo:hover {
+  background: light-dark(#00000018, #ffffff22);
+}
 img {
   -webkit-user-drag: none;
   margin-right: 6px;
 }
 button,
 input,
+select,
 textarea,
 summary {
   -webkit-app-region: no-drag;
@@ -209,8 +377,8 @@ i:last-child {
   user-select: text;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 180px;
-  overflow: auto;
+  max-height: 280px;
+  overflow-y: auto;
   padding-top: 3px;
 }
 #dismiss {
@@ -224,8 +392,8 @@ i:last-child {
   background: light-dark(#155ee90c, #ffffff0a);
   border: 1px solid var(--line);
   border-radius: 12px;
-  max-height: 140px;
-  overflow: auto;
+  max-height: 180px;
+  overflow-y: auto;
   font-size: 12px;
   line-height: 1.5;
   color: var(--muted);
@@ -428,12 +596,14 @@ footer {
 #identity {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin: -2px 22px 11px;
+  gap: 6px;
+  margin: -2px 16px 10px;
   color: var(--muted);
   font-size: 12px;
 }
 #activeModel {
+  min-width: 0;
+  flex: 1 1 auto;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
@@ -450,8 +620,38 @@ footer {
 }
 #state {
   white-space: nowrap;
-  margin-left: auto;
+  flex-shrink: 0;
   color: var(--blue);
+}
+#debugControls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  -webkit-app-region: no-drag;
+}
+#debugControls select {
+  -webkit-app-region: no-drag;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink);
+  background: light-dark(#155ee90d, #ffffff10);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 2px 6px;
+  height: 22px;
+  max-width: 102px;
+  cursor: pointer;
+  outline: none;
+}
+#debugControls select:hover,
+#debugControls select:focus {
+  border-color: var(--blue);
+}
+#debugControls select:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 #settings {
   border: 0;
@@ -495,6 +695,7 @@ nav [aria-pressed="true"] {
 #modelList,
 #language,
 #pointerMode,
+#thinkingLevelPref,
 #speed {
   font: inherit;
   background: var(--surface);
@@ -504,7 +705,8 @@ nav [aria-pressed="true"] {
   border-radius: 10px;
   padding: 9px;
 }
-#pointerMode {
+#pointerMode,
+#thinkingLevelPref {
   width: auto;
   padding: 6px 8px;
   font-weight: 500;
@@ -636,7 +838,10 @@ button:disabled {
   font-size: 13px;
 }
 #automaticUpdates,
-#autoListen {
+#autoListen,
+#classicBarToggle,
+#guideOnlyToggle,
+#debugModeToggle {
   width: 17px;
   height: 17px;
   accent-color: #2369f2;

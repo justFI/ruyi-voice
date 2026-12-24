@@ -1,8 +1,9 @@
 // Bind once. No shell or helper process on the input path.
-const ffi = require("koffi");
 const { windowsTyping } = require("./input-guard");
 const { normalizeShortcut } = require("./commands");
 const mac = process.platform === "darwin";
+const win = process.platform === "win32";
+const ffi = mac || win ? require("koffi") : null;
 const keys = {
   enter: [36, 13],
   tab: [48, 9],
@@ -65,6 +66,7 @@ function quartz() {
     width: "double",
     height: "double",
   });
+  const pairStruct = ffi.struct("SkyPair", { a: "double", b: "double" });
   const mouse = lib.func("CGEventCreateMouseEvent", "void *", [
     "void *",
     "int",
@@ -104,14 +106,128 @@ function quartz() {
   const strGet = cf.func(
     "bool CFStringGetCString(void *, _Out_ uint8_t *, long, uint32_t)",
   );
+  const strLen = cf.func("long CFStringGetLength(void *)");
+  const cfGetTypeID = cf.func("unsigned long CFGetTypeID(void *)");
+  const cfStringGetTypeID = cf.func("unsigned long CFStringGetTypeID()");
+  const cfArrayGetTypeID = cf.func("unsigned long CFArrayGetTypeID()");
   const numGet = cf.func("bool CFNumberGetValue(void *, int, _Out_ int32_t *)");
+  const axCreateSystemWide = lib.func("void *AXUIElementCreateSystemWide()");
+  const axCreateApplication = lib.func(
+    "void *AXUIElementCreateApplication(int)",
+  );
+  const axElementAtPosition = lib.func(
+    "int AXUIElementCopyElementAtPosition(void *, float, float, _Out_ void **)",
+  );
+  const axPerformAction = lib.func(
+    "int AXUIElementPerformAction(void *, void *)",
+  );
+  const axCopyAttributeValue = lib.func(
+    "int AXUIElementCopyAttributeValue(void *, void *, _Out_ void **)",
+  );
+  const axSetAttributeValue = lib.func(
+    "int AXUIElementSetAttributeValue(void *, void *, void *)",
+  );
+  const axValueGetValue = lib.func(
+    "bool AXValueGetValue(void *, int, _Out_ SkyPair *)",
+  );
+  const axValueGetTypeID = lib.func("unsigned long AXValueGetTypeID()");
+  const createEvent = lib.func("void *CGEventCreate(void *)");
+  const eventLocation = lib.func("CGEventGetLocation", point, ["void *"]);
+  const warpCursor = lib.func("CGWarpMouseCursorPosition", "int", [point]);
   const kUTF8 = 0x08000100;
   const kInt32 = 3;
+  const kAXValueTypeCGPoint = 1;
+  const kAXValueTypeCGSize = 2;
+  const cfStringTypeID = cfStringGetTypeID();
+  const cfArrayTypeID = cfArrayGetTypeID();
+  const axValueTypeID = axValueGetTypeID();
   const kOwner = strCreate(null, "kCGWindowOwnerName", kUTF8);
   const kPid = strCreate(null, "kCGWindowOwnerPID", kUTF8);
   const kLayer = strCreate(null, "kCGWindowLayer", kUTF8);
   const kBounds = strCreate(null, "kCGWindowBounds", kUTF8);
+  const kAXPress = strCreate(null, "AXPress", kUTF8);
+  const kAXParent = strCreate(null, "AXParent", kUTF8);
+  const kAXValue = strCreate(null, "AXValue", kUTF8);
+  const kAXFocusedWindow = strCreate(null, "AXFocusedWindow", kUTF8);
+  const kAXMainWindow = strCreate(null, "AXMainWindow", kUTF8);
+  const kAXWindows = strCreate(null, "AXWindows", kUTF8);
+  const kAXChildren = strCreate(null, "AXChildren", kUTF8);
+  const kAXRole = strCreate(null, "AXRole", kUTF8);
+  const kAXTitle = strCreate(null, "AXTitle", kUTF8);
+  const kAXDescription = strCreate(null, "AXDescription", kUTF8);
+  const kAXPlaceholderValue = strCreate(null, "AXPlaceholderValue", kUTF8);
+  const kAXPosition = strCreate(null, "AXPosition", kUTF8);
+  const kAXSize = strCreate(null, "AXSize", kUTF8);
   const strBuf = Buffer.alloc(256);
+  const axStrBuf = Buffer.alloc(1024);
+  const pressableRoles = new Set([
+    "AXButton",
+    "AXMenuItem",
+    "AXCheckBox",
+    "AXRadioButton",
+  ]);
+  const interactiveRoles = new Set([
+    "AXButton",
+    "AXTextField",
+    "AXTextArea",
+    "AXLink",
+    "AXMenuItem",
+    "AXPopUpButton",
+    "AXCheckBox",
+    "AXRadioButton",
+    "AXComboBox",
+    "AXTab",
+    "AXSearchField",
+  ]);
+  const inputRoles = new Set(["AXTextField", "AXTextArea", "AXSearchField"]);
+  const readAxString = (el, attr, maxLen = 256) => {
+    const out = [null];
+    let ref = null;
+    try {
+      if (axCopyAttributeValue(el, attr, out) !== 0 || !out[0]) return "";
+      ref = out[0];
+      if (cfGetTypeID(ref) !== cfStringTypeID) return "";
+      const len = strLen(ref);
+      if (len <= 0 || len > maxLen) return "";
+      const needed = len * 4 + 1;
+      const buf = needed <= axStrBuf.length ? axStrBuf : Buffer.alloc(needed);
+      if (!strGet(ref, buf, buf.length, kUTF8)) return "";
+      const nul = buf.indexOf(0);
+      return buf
+        .toString("utf8", 0, nul >= 0 ? nul : buf.length)
+        .replace(/\s+/g, " ")
+        .trim();
+    } catch {
+      return "";
+    } finally {
+      if (ref) {
+        try {
+          release(ref);
+        } catch {}
+      }
+    }
+  };
+  const readAxPair = (el, attr, type) => {
+    const out = [null];
+    let ref = null;
+    try {
+      if (axCopyAttributeValue(el, attr, out) !== 0 || !out[0]) return null;
+      ref = out[0];
+      if (cfGetTypeID(ref) !== axValueTypeID) return null;
+      const pair = {};
+      if (!axValueGetValue(ref, type, pair)) return null;
+      if (!Number.isFinite(pair.a) || !Number.isFinite(pair.b)) return null;
+      return pair;
+    } catch {
+      return null;
+    } finally {
+      if (ref) {
+        try {
+          release(ref);
+        } catch {}
+      }
+    }
+  };
   const emit = (e) => {
     post(0, e);
     release(e);
@@ -211,6 +327,212 @@ function quartz() {
         }
       }
     },
+    pressAt(x, y) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+      const refs = [];
+      try {
+        const sys = axCreateSystemWide();
+        if (!sys) return false;
+        refs.push(sys);
+        const out = [null];
+        const err = axElementAtPosition(sys, x, y, out);
+        if (out[0]) refs.push(out[0]);
+        if (err !== 0 || !out[0]) return false;
+        let cur = out[0];
+        const tryPress = (el) => {
+          const role = readAxString(el, kAXRole, 64);
+          if (!pressableRoles.has(role)) return false;
+          return axPerformAction(el, kAXPress) === 0;
+        };
+        if (tryPress(cur)) return true;
+        for (let depth = 0; depth < 2; depth++) {
+          const parentOut = [null];
+          const pErr = axCopyAttributeValue(cur, kAXParent, parentOut);
+          if (parentOut[0]) refs.push(parentOut[0]);
+          if (pErr !== 0 || !parentOut[0]) break;
+          cur = parentOut[0];
+          if (tryPress(cur)) return true;
+        }
+        return false;
+      } catch {
+        return false;
+      } finally {
+        for (const ref of refs) {
+          try {
+            if (ref) release(ref);
+          } catch {}
+        }
+      }
+    },
+    setValueAt(x, y, text) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+      const refs = [];
+      try {
+        const sys = axCreateSystemWide();
+        if (!sys) return false;
+        refs.push(sys);
+        const out = [null];
+        const err = axElementAtPosition(sys, x, y, out);
+        if (out[0]) refs.push(out[0]);
+        if (err !== 0 || !out[0]) return false;
+        const val = strCreate(null, String(text ?? ""), kUTF8);
+        if (!val) return false;
+        refs.push(val);
+        if (axSetAttributeValue(out[0], kAXValue, val) === 0) return true;
+        const parentOut = [null];
+        const pErr = axCopyAttributeValue(out[0], kAXParent, parentOut);
+        if (parentOut[0]) refs.push(parentOut[0]);
+        if (pErr === 0 && parentOut[0]) {
+          if (axSetAttributeValue(parentOut[0], kAXValue, val) === 0)
+            return true;
+        }
+        return false;
+      } catch {
+        return false;
+      } finally {
+        for (const ref of refs) {
+          try {
+            if (ref) release(ref);
+          } catch {}
+        }
+      }
+    },
+    cursorPosition() {
+      let ev = null;
+      try {
+        ev = createEvent(null);
+        if (!ev) return null;
+        const loc = eventLocation(ev);
+        if (!loc || !Number.isFinite(loc.x) || !Number.isFinite(loc.y))
+          return null;
+        return { x: loc.x, y: loc.y };
+      } catch {
+        return null;
+      } finally {
+        if (ev) {
+          try {
+            release(ev);
+          } catch {}
+        }
+      }
+    },
+    warp(x, y) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+      try {
+        return warpCursor({ x, y }) === 0;
+      } catch {
+        return false;
+      }
+    },
+    listElements(pid, opts = {}) {
+      if (!Number.isFinite(pid) || pid <= 0) return [];
+      const options = opts || {};
+      const maxElements = options.maxElements ?? 50;
+      const maxDepth = options.maxDepth ?? 8;
+      const maxVisited = options.maxVisited ?? 350;
+      const timeoutMs = options.timeoutMs ?? 120;
+      if (maxElements <= 0 || maxVisited <= 0 || timeoutMs <= 0) return [];
+      const owned = [];
+      const start = Date.now();
+      try {
+        const app = axCreateApplication(Math.trunc(pid));
+        if (!app) return [];
+        owned.push(app);
+        let rootWin = null;
+        for (const winAttr of [kAXFocusedWindow, kAXMainWindow]) {
+          const out = [null];
+          if (axCopyAttributeValue(app, winAttr, out) === 0 && out[0]) {
+            owned.push(out[0]);
+            rootWin = out[0];
+            break;
+          }
+        }
+        if (!rootWin) {
+          const winsOut = [null];
+          if (
+            axCopyAttributeValue(app, kAXWindows, winsOut) === 0 &&
+            winsOut[0]
+          ) {
+            owned.push(winsOut[0]);
+            if (
+              cfGetTypeID(winsOut[0]) === cfArrayTypeID &&
+              arrayCount(winsOut[0]) > 0
+            ) {
+              rootWin = arrayAt(winsOut[0], 0);
+            }
+          }
+        }
+        if (!rootWin) return [];
+        const results = [];
+        const queue = [{ el: rootWin, depth: 0 }];
+        let head = 0;
+        let visited = 0;
+        while (
+          head < queue.length &&
+          results.length < maxElements &&
+          visited < maxVisited
+        ) {
+          if (Date.now() - start >= timeoutMs) break;
+          const { el, depth } = queue[head++];
+          visited++;
+          const role = readAxString(el, kAXRole, 64);
+          if (interactiveRoles.has(role)) {
+            let title =
+              readAxString(el, kAXTitle, 256) ||
+              readAxString(el, kAXDescription, 256) ||
+              readAxString(el, kAXPlaceholderValue, 256) ||
+              readAxString(el, kAXValue, 80);
+            if (!title && inputRoles.has(role)) title = "输入框";
+            if (title) {
+              const pos = readAxPair(el, kAXPosition, kAXValueTypeCGPoint);
+              const size = readAxPair(el, kAXSize, kAXValueTypeCGSize);
+              if (pos && size && size.a >= 4 && size.b >= 4) {
+                results.push({
+                  role,
+                  title: title.slice(0, 50),
+                  x: Math.round(pos.a),
+                  y: Math.round(pos.b),
+                  w: Math.round(size.a),
+                  h: Math.round(size.b),
+                });
+              }
+            }
+          }
+          if (
+            results.length >= maxElements ||
+            visited >= maxVisited ||
+            depth >= maxDepth ||
+            queue.length >= maxVisited
+          ) {
+            continue;
+          }
+          const childrenOut = [null];
+          if (
+            axCopyAttributeValue(el, kAXChildren, childrenOut) === 0 &&
+            childrenOut[0]
+          ) {
+            const childrenArr = childrenOut[0];
+            owned.push(childrenArr);
+            if (cfGetTypeID(childrenArr) === cfArrayTypeID) {
+              const count = arrayCount(childrenArr);
+              for (let i = 0; i < count && queue.length < maxVisited; i++) {
+                const child = arrayAt(childrenArr, i);
+                if (child) queue.push({ el: child, depth: depth + 1 });
+              }
+            }
+          }
+        }
+        return results;
+      } catch {
+        return [];
+      } finally {
+        for (let i = owned.length - 1; i >= 0; i--) {
+          try {
+            if (owned[i]) release(owned[i]);
+          } catch {}
+        }
+      }
+    },
   };
 }
 function windows() {
@@ -231,6 +553,11 @@ function windows() {
   const getWindowRect = lib.func(
     "bool GetWindowRect(void *, _Out_ SkyWinRect *)",
   );
+  const winPointStruct = ffi.struct("SkyWinPoint", {
+    x: "int32",
+    y: "int32",
+  });
+  const getCursorPos = lib.func("bool GetCursorPos(_Out_ SkyWinPoint *)");
   const held = lib.func("int16_t GetAsyncKeyState(int)");
   function key(code, down, unicode = false) {
     const b = Buffer.alloc(40);
@@ -279,9 +606,165 @@ function windows() {
       for (let i = 0; i < value.length; i++)
         for (const down of [true, false]) key(value.charCodeAt(i), down, true);
     },
+    pressAt: () => false,
+    setValueAt: () => false,
+    cursorPosition() {
+      try {
+        const p = {};
+        if (!getCursorPos(p)) return null;
+        return { x: p.x, y: p.y };
+      } catch {
+        return null;
+      }
+    },
+    warp: () => false,
+    listElements: () => [],
   };
 }
-const driver = mac ? quartz() : windows();
+function unsupported() {
+  const fail = () => {
+    throw Error("Native input is unavailable on this platform.");
+  };
+  return {
+    windows: () => [],
+    typing: () => false,
+    move: fail,
+    click: fail,
+    scroll: fail,
+    key: fail,
+    type: fail,
+    pressAt: () => false,
+    setValueAt: () => false,
+    cursorPosition: () => null,
+    warp: () => false,
+    listElements: () => [],
+  };
+}
+function formatElementsSummary(elements, bounds, maxItems = 35) {
+  if (!Array.isArray(elements) || elements.length === 0) return "";
+  if (
+    !bounds ||
+    !Number.isFinite(bounds.x) ||
+    !Number.isFinite(bounds.y) ||
+    !Number.isFinite(bounds.width) ||
+    !Number.isFinite(bounds.height) ||
+    bounds.width <= 0 ||
+    bounds.height <= 0
+  ) {
+    return "";
+  }
+  const limit = Number.isFinite(maxItems) ? Math.floor(maxItems) : 35;
+  if (limit <= 0) return "";
+  const minX = bounds.x;
+  const maxX = bounds.x + bounds.width;
+  const minY = bounds.y;
+  const maxY = bounds.y + bounds.height;
+  const lines = [];
+  for (const el of elements) {
+    if (lines.length >= limit) break;
+    if (!el || typeof el !== "object") continue;
+    if (
+      !Number.isFinite(el.x) ||
+      !Number.isFinite(el.y) ||
+      !Number.isFinite(el.w) ||
+      !Number.isFinite(el.h) ||
+      el.w <= 0 ||
+      el.h <= 0
+    ) {
+      continue;
+    }
+    const centerX = el.x + el.w / 2;
+    const centerY = el.y + el.h / 2;
+    if (centerX < minX || centerX > maxX || centerY < minY || centerY > maxY) {
+      continue;
+    }
+    const title = String(el.title ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 50);
+    if (!title) continue;
+    const roleLabel =
+      String(el.role || "Element")
+        .replace(/^AX/, "")
+        .trim() || "Element";
+    const cx = Math.max(
+      0,
+      Math.min(1000, Math.round(((centerX - minX) / bounds.width) * 1000)),
+    );
+    const cy = Math.max(
+      0,
+      Math.min(1000, Math.round(((centerY - minY) / bounds.height) * 1000)),
+    );
+    lines.push(`- [${roleLabel}] "${title}" @(${cx}, ${cy})`);
+  }
+  if (lines.length === 0) return "";
+  return `Interactive UI elements in active window (normalized 0..1000 center):\n${lines.join("\n")}`;
+}
+function runNonStealClick(target, x, y, opts = {}) {
+  const {
+    button = "left",
+    count = 1,
+    allowAX = true,
+    deferRestore = false,
+  } = opts || {};
+  if (
+    allowAX &&
+    button === "left" &&
+    count === 1 &&
+    typeof target.pressAt === "function"
+  ) {
+    try {
+      if (target.pressAt(x, y)) return { ok: true, method: "ax" };
+    } catch {
+      // Fall back to hardware click + cursor restore on any AX error.
+    }
+  }
+  let prev = null;
+  if (typeof target.cursorPosition === "function") {
+    try {
+      prev = target.cursorPosition();
+    } catch {
+      prev = null;
+    }
+  }
+  let restored = false;
+  const restore = () => {
+    if (
+      prev &&
+      Number.isFinite(prev.x) &&
+      Number.isFinite(prev.y) &&
+      typeof target.warp === "function"
+    ) {
+      try {
+        return target.warp(prev.x, prev.y) !== false;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  };
+  try {
+    if (typeof target.move === "function") target.move({ x, y });
+    target.click({ x, y }, button, count);
+  } finally {
+    if (!deferRestore) {
+      restored = restore();
+    }
+  }
+  if (deferRestore) {
+    return {
+      ok: true,
+      method:
+        prev && typeof target.warp === "function" ? "warp-restore" : "hardware",
+      restore,
+    };
+  }
+  return { ok: true, method: restored ? "warp-restore" : "hardware" };
+}
+const driver = mac ? quartz() : win ? windows() : unsupported();
+driver.clickWithoutSteal = (x, y, opts) => runNonStealClick(driver, x, y, opts);
+driver.runNonStealClick = runNonStealClick;
+driver.formatElementsSummary = formatElementsSummary;
 driver.press = (value) => {
   const normalized = normalizeShortcut(value, process.platform);
   const chord = normalized.split("+");
