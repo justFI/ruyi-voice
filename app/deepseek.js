@@ -46,7 +46,7 @@ const draftSubmitSuffix =
 const draftCancelPattern =
   /^(?:取消|算了|别发了|不要发|清空|清空草稿|作废|重说|cancel|clear)(?:吧|了|呀|啊)?$/i;
 const ignorePattern =
-  /^(?:嗯+|啊+|哦+|呃+|唉+|哈+|好|好的|行|可以|收到|没事|继续|不用管|没关系|ok|okay|yeah|yes|uh+|um+|hmm+)$/i;
+  /^(?:嗯+|啊+|哦+|呃+|唉+|哈+|好|好的|行|可以|收到|没事|继续|不用管|没关系|ok|okay|yeah|yes|uh+|um+|hmm+|hehe|\d{1,2}:\d{2}(?::\d{2})?)$/i;
 const conflictPattern =
   /^(?:改成|改为|换成|改一下|改去|不用.+改|别.+改|先别|不对[,，\s]+|不是[,，\s]+|别点|不要点|算了.*(?:打开|去|改)|instead|actually|change to)/i;
 const mergePattern =
@@ -69,7 +69,9 @@ async function transcribeWithDeepSeek(request, key, wav, signal) {
     headers: { Authorization: "Bearer " + key },
     body: form,
     redirect: "error",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(30000)])
+      : AbortSignal.timeout(30000),
   });
   if (!res.ok)
     throw Error(
@@ -90,28 +92,6 @@ async function transcribeWithDeepSeek(request, key, wav, signal) {
     .trim();
 }
 
-async function synthesizeWithDeepSeek(request, key, text, signal, play) {
-  if (!play || !text?.trim()) return;
-  const res = await request(base + "/v1/tools/tts", {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + key,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      text: text.slice(0, 1000),
-      voice_id: "stella",
-      format: "wav",
-      filter_markdown: true,
-    }),
-    redirect: "error",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
-  });
-  if (!res.ok || signal?.aborted) return;
-  const audio = new Uint8Array(await res.arrayBuffer());
-  if (!signal?.aborted && audio.length) play(audio);
-}
-
 class DeepSeek extends ChatCompletions {
   static label = "DeepSeek";
   static endpoint = base + "/chat/completions";
@@ -130,17 +110,6 @@ class DeepSeek extends ChatCompletions {
   constructor(...args) {
     super(...args);
     this.speech.pauseBlocks = 32;
-    this.lastSpokenReply = "";
-    this.lastSpokenAt = 0;
-  }
-  isEchoOfReply(text) {
-    if (!this.lastSpokenReply || Date.now() - this.lastSpokenAt > 15000)
-      return false;
-    const norm = (s) =>
-      s.replace(/[\s，,。！？!?;；：:、"'“”‘’()（）]/g, "").toLowerCase();
-    const a = norm(text);
-    const b = norm(this.lastSpokenReply);
-    return a.length >= 2 && b.includes(a);
   }
   draftWaitMs(combined) {
     const clean = combined.trim();
@@ -273,18 +242,6 @@ class DeepSeek extends ChatCompletions {
   async transcribe(wav, signal) {
     return transcribeWithDeepSeek(this.request, this.key, wav, signal);
   }
-  async synthesize(text, signal) {
-    if (!this.play || !text?.trim()) return;
-    this.lastSpokenReply = text;
-    this.lastSpokenAt = Date.now();
-    return synthesizeWithDeepSeek(
-      this.request,
-      this.key,
-      text,
-      signal,
-      this.play,
-    );
-  }
 }
 async function classifyBusySpeechWithModel({
   request,
@@ -372,5 +329,4 @@ module.exports = {
   deepseekModels,
   classifyBusySpeechWithModel,
   transcribeWithDeepSeek,
-  synthesizeWithDeepSeek,
 };

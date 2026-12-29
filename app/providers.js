@@ -1,4 +1,9 @@
 const { languageCode } = require("./languages");
+const { normalizeTtsVoice, normalizeTtsSpeed } = require("./tts");
+const {
+  DEFAULT_OPENCODE_PRESET,
+  resolveOpenCodePreset,
+} = require("./opencode");
 const DEFAULT_PREFERENCES =
   "日常聊天时自然口语、有观点、可以接梗，也可以自然联系我们之前聊过的事；执行桌面操作任务时简短干脆、直接给结果，不复述过程。";
 function preferencesText(config = {}) {
@@ -14,6 +19,7 @@ const names = {
   routerlive: "OpenRouter",
   gemini: "Google Gemini",
   deepseek: "DeepSeek",
+  opencode: "OpenCode Go",
   custom: "Custom OpenAI",
 };
 const slots = {
@@ -23,6 +29,7 @@ const slots = {
   routerlive: "routerSecret",
   gemini: "geminiSecret",
   deepseek: "deepseekSecret",
+  opencode: "opencodeSecret",
   custom: "customSecret",
 };
 const variables = {
@@ -32,6 +39,7 @@ const variables = {
   routerlive: "OPENROUTER_API_KEY",
   gemini: "GEMINI_API_KEY",
   deepseek: "DEEPSEEK_API_KEY",
+  opencode: "OPENCODE_API_KEY",
   custom: "CUSTOM_API_KEY",
 };
 const liveModels = {
@@ -46,6 +54,7 @@ const defaults = {
   routerlive: liveModels.routerlive[0],
   trial: "deepseek-flash",
   deepseek: "deepseek-flash",
+  opencode: "deepseek-v4.1-flash",
   ollama: "qwen3-vl:2b-instruct",
   studio: "",
   minicpm: "MiniCPM-o 4.5",
@@ -56,7 +65,7 @@ const defaults = {
 
 // Keep an explicit choice, including a subscription or local model, across launches.
 function availableKey(config, env = process.env) {
-  return ["gemini", "api", "openrouter", "vercel", "deepseek"].find(
+  return ["gemini", "opencode", "api", "openrouter", "vercel", "deepseek"].find(
     (id) => env[variables[id]] || config[slots[id]],
   );
 }
@@ -76,10 +85,16 @@ function isValidModelId(id, model) {
 }
 function resolveModelsForProvider(id, config = {}, env = process.env) {
   const defaultModel = modelSettings(config, env)[id] || "";
-  const chatOverride = config.chatModels?.[id] || config.chatModel || "";
-  const taskOverride = config.taskModels?.[id] || config.taskModel || "";
+  const preset =
+    id === "opencode" && config.opencodePreset !== "custom"
+      ? resolveOpenCodePreset(config.opencodePreset)
+      : null;
+  const chatOverride =
+    config.chatModels?.[id] || config.chatModel || preset?.chatModel || "";
+  const taskOverride =
+    config.taskModels?.[id] || config.taskModel || preset?.taskModel || "";
   return {
-    model: defaultModel,
+    model: defaultModel || preset?.model || "",
     chatModel:
       typeof chatOverride === "string" && chatOverride.trim()
         ? chatOverride.trim()
@@ -178,8 +193,33 @@ function readKey(id, config, storage, env = process.env) {
   );
 }
 function saveConfig(config, prefs, storage, env = process.env) {
-  const { provider: id, model, key, remove } = prefs;
+  const { provider: id, key, remove } = prefs;
   if (!Object.hasOwn(defaults, id)) throw Error("Unknown connection.");
+  const opencodePresetId =
+    id === "opencode"
+      ? prefs.opencodePreset === "custom"
+        ? "custom"
+        : typeof prefs.opencodePreset === "string" &&
+            prefs.opencodePreset.trim()
+          ? resolveOpenCodePreset(prefs.opencodePreset).id
+          : config.opencodePreset === "custom" &&
+              typeof prefs.model === "string" &&
+              prefs.model.trim()
+            ? "custom"
+            : resolveOpenCodePreset(
+                config.opencodePreset || DEFAULT_OPENCODE_PRESET,
+              ).id
+      : null;
+  const opencodePreset =
+    id === "opencode" && opencodePresetId !== "custom"
+      ? resolveOpenCodePreset(opencodePresetId)
+      : null;
+  const model =
+    id === "opencode" &&
+    opencodePreset &&
+    !(typeof prefs.model === "string" && prefs.model.trim())
+      ? opencodePreset.model
+      : prefs.model;
   if (
     id === "studio"
       ? !studioId(model)
@@ -197,6 +237,7 @@ function saveConfig(config, prefs, storage, env = process.env) {
     ...config,
     provider: id,
     models: { ...config.models, [id]: model },
+    ...(id === "opencode" ? { opencodePreset: opencodePresetId } : {}),
     slow: !!prefs.slow,
     speed:
       id === "chatgpt"
@@ -220,9 +261,34 @@ function saveConfig(config, prefs, storage, env = process.env) {
     ...(typeof prefs.personality === "string"
       ? { personality: prefs.personality.trim().slice(0, 6000) }
       : {}),
+    ...(typeof prefs.ttsEnabled === "boolean"
+      ? { ttsEnabled: prefs.ttsEnabled }
+      : {}),
+    ...(typeof prefs.ttsVoice === "string"
+      ? { ttsVoice: normalizeTtsVoice(prefs.ttsVoice) }
+      : {}),
+    ...(prefs.ttsSpeed !== undefined && prefs.ttsSpeed !== null
+      ? { ttsSpeed: normalizeTtsSpeed(prefs.ttsSpeed) }
+      : {}),
   };
-  if (typeof prefs.chatModel === "string") {
-    const trimmed = prefs.chatModel.trim();
+  const effectiveChatModel =
+    typeof prefs.chatModel === "string"
+      ? prefs.chatModel
+      : id === "opencode"
+        ? opencodePreset
+          ? opencodePreset.chatModel
+          : ""
+        : undefined;
+  const effectiveTaskModel =
+    typeof prefs.taskModel === "string"
+      ? prefs.taskModel
+      : id === "opencode"
+        ? opencodePreset
+          ? opencodePreset.taskModel
+          : ""
+        : undefined;
+  if (typeof effectiveChatModel === "string") {
+    const trimmed = effectiveChatModel.trim();
     const chatModels = { ...(config.chatModels || {}) };
     if (trimmed) {
       if (!isValidModelId(id, trimmed))
@@ -233,8 +299,8 @@ function saveConfig(config, prefs, storage, env = process.env) {
     }
     next.chatModels = chatModels;
   }
-  if (typeof prefs.taskModel === "string") {
-    const trimmed = prefs.taskModel.trim();
+  if (typeof effectiveTaskModel === "string") {
+    const trimmed = effectiveTaskModel.trim();
     const taskModels = { ...(config.taskModels || {}) };
     if (trimmed) {
       if (!isValidModelId(id, trimmed))
@@ -275,17 +341,25 @@ function saveConfig(config, prefs, storage, env = process.env) {
     if (key) {
       if (env[variables[id]]) throw Error("The environment key is active.");
       if (id !== "custom") {
+        if (id !== "opencode" && key.startsWith("oc_sk_"))
+          throw Error("Choose OpenCode Go for this key.");
         if (id !== "vercel" && /^vck[_-]/.test(key))
           throw Error("Choose Vercel AI Gateway for this key.");
         if (id === "vercel" && /^(sk-|AIza|AQ\.|vcp_)/.test(key))
           throw Error("Use a Vercel AI Gateway API key.");
-        if ((id === "api" || id === "deepseek") && key.startsWith("sk-or-"))
+        if (
+          (id === "api" || id === "deepseek" || id === "opencode") &&
+          key.startsWith("sk-or-")
+        )
           throw Error("Choose OpenRouter for this key.");
         if (slot === "routerSecret" && !key.startsWith("sk-or-"))
           throw Error("Use an OpenRouter key beginning with sk-or-.");
         if (id === "gemini" && key.startsWith("sk-"))
           throw Error("Use a Gemini API key from Google AI Studio.");
-        if ((id === "api" || id === "deepseek") && /^(AIza|AQ\.)/.test(key))
+        if (
+          (id === "api" || id === "deepseek" || id === "opencode") &&
+          /^(AIza|AQ\.)/.test(key)
+        )
           throw Error("Choose Gemini Live · Google for this key.");
       }
       if (

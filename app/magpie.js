@@ -7,7 +7,6 @@ const {
   DeepSeek,
   classifyBusySpeechWithModel,
   transcribeWithDeepSeek,
-  synthesizeWithDeepSeek,
 } = require("./deepseek");
 
 const DEFAULT_MAGPIE_URL = (
@@ -108,8 +107,6 @@ class Magpie extends ChatCompletions {
     this.endpoint = base + "/chat/completions";
     this.magpieUrl = base;
     this.speech.pauseBlocks = 32;
-    this.lastSpokenReply = "";
-    this.lastSpokenAt = 0;
   }
 
   getVoiceKey() {
@@ -124,9 +121,6 @@ class Magpie extends ChatCompletions {
 
   normalizeSteps(steps) {
     return DeepSeek.prototype.normalizeSteps.call(this, steps);
-  }
-  isEchoOfReply(text) {
-    return DeepSeek.prototype.isEchoOfReply.call(this, text);
   }
   draftWaitMs(combined) {
     return DeepSeek.prototype.draftWaitMs.call(this, combined);
@@ -163,14 +157,6 @@ class Magpie extends ChatCompletions {
       );
     }
     return transcribeWithDeepSeek(this.request, key, wav, signal);
-  }
-
-  async synthesize(text, signal) {
-    const key = this.getVoiceKey();
-    if (!key || !this.play || !text?.trim()) return;
-    this.lastSpokenReply = text;
-    this.lastSpokenAt = Date.now();
-    return synthesizeWithDeepSeek(this.request, key, text, signal, this.play);
   }
 }
 

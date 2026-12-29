@@ -156,11 +156,10 @@ test("DeepSeek sends screenshots and executes desktop tool calls against the off
   assert.equal(frameCount, 2);
 });
 
-test("DeepSeek voice uses official ASR and TTS without local Whisper", async () => {
+test("DeepSeek voice uses official ASR and local TTS without cloud TTS", async () => {
   const calls = [];
-  const played = [];
+  const spoken = [];
   const replies = [];
-  const wavBytes = new Uint8Array([82, 73, 70, 70, 1, 2, 3, 4]);
   const client = new DeepSeek(
     "sk-deepseek-test",
     {
@@ -173,7 +172,7 @@ test("DeepSeek voice uses official ASR and TTS without local Whisper", async () 
       frame: async () => "data:image/jpeg;base64,SCREEN1",
       act: async () => "Executed",
       done: (text) => replies.push(text),
-      play: (audio) => played.push(audio),
+      speak: async (text) => spoken.push(text),
       error: (err) => assert.fail(err),
     },
     async (url, init) => {
@@ -205,17 +204,6 @@ test("DeepSeek voice uses official ASR and TTS without local Whisper", async () 
           }),
         };
       }
-      if (url.endsWith("/v1/tools/tts")) {
-        const body = JSON.parse(init.body);
-        assert.equal(body.text, "当前是桌面设置页面。");
-        assert.equal(body.voice_id, "stella");
-        assert.equal(body.format, "wav");
-        return {
-          ok: true,
-          status: 200,
-          arrayBuffer: async () => wavBytes.buffer,
-        };
-      }
       throw Error("Unexpected URL: " + url);
     },
   );
@@ -228,12 +216,10 @@ test("DeepSeek voice uses official ASR and TTS without local Whisper", async () 
     [
       "https://api.deepseek.com/v1/tools/asr",
       "https://api.deepseek.com/chat/completions",
-      "https://api.deepseek.com/v1/tools/tts",
     ],
   );
   assert.deepEqual(replies, ["当前是桌面设置页面。"]);
-  assert.equal(played.length, 1);
-  assert.deepEqual(played[0], wavBytes);
+  assert.deepEqual(spoken, ["当前是桌面设置页面。"]);
 });
 
 test("DeepSeek normalizes step aliases and retries once on invalid tool arguments", async () => {

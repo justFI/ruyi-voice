@@ -36,6 +36,22 @@ module.exports = async ({
     if (!entries.includes(file))
       throw Error("Missing local label reader file: " + file);
   }
+  for (const file of [
+    "/app/tts.js",
+    "/app/tts-worker.js",
+    "/assets/mili-tts/manifest.json",
+    "/assets/mili-tts/simd.wasm",
+    "/assets/mili-tts/simd.mjs",
+    "/assets/mili-tts/relaxed.wasm",
+    "/assets/mili-tts/relaxed.mjs",
+    "/assets/mili-tts/yomi.gguf",
+    "/assets/mili-tts/suqing.gguf",
+    "/assets/mili-tts/linxi.gguf",
+    "/assets/mili-tts/luchuan.gguf",
+  ]) {
+    if (!entries.includes(file))
+      throw Error("Missing local mili-tts file: " + file);
+  }
   if (electronPlatformName === "linux") return;
   const name = "koffi-" + electronPlatformName + "-" + cpu;
   if (

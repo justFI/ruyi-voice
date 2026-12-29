@@ -21,6 +21,7 @@
     "results": "node scripts/results.js",
     "post": "node scripts/post.js",
     "verify:mac": "bash scripts/verify-mac.sh",
+    "install:mac": "bash scripts/install-mac.sh",
     "assets": "node scripts/assets.js",
     "demo-previews": "node scripts/start.js scripts/demo-previews.js",
     "screenshots": "node scripts/start.js scripts/screenshots.js",

@@ -5,9 +5,12 @@ const test = require("node:test");
 
 const {
   CustomOpenAI,
+  buildOpenCodeHeaders,
   fetchCustomModels,
   customModelsFilter,
+  isOpenCodeUrl,
 } = require("../app/custom");
+const { version: APP_VERSION } = require("../package.json");
 const { saveConfig, readKey, credentials } = require("../app/providers");
 
 const storage = {
@@ -205,6 +208,122 @@ test("CustomOpenAI sends screenshots and executes desktop tools without an API k
   assert.deepEqual(actions, [[{ action: "click", x: 100, y: 200 }]]);
   assert.deepEqual(answers, ["已点击目标。"]);
   assert.deepEqual(errors, []);
+});
+
+test("customModelsFilter supports OpenCode Go MIME modalities, capabilities, and skips deprecated/non-chat", () => {
+  assert.equal(
+    isOpenCodeUrl("https://opencode.ai/inference/go/openai/v1"),
+    true,
+  );
+  assert.equal(isOpenCodeUrl("https://api.opencode.ai/v1"), true);
+  assert.equal(isOpenCodeUrl("https://api.openai.com/v1"), false);
+  assert.equal(isOpenCodeUrl("not-a-url"), false);
+
+  const headers = buildOpenCodeHeaders("ses_abc123", "1.2.3");
+  assert.deepEqual(headers, {
+    "User-Agent": "Ruyi/1.2.3",
+    "x-opencode-session": "ses_abc123",
+  });
+
+  const filtered = customModelsFilter([
+    {
+      id: "mimo-v2.6-flash",
+      type: "chat",
+      status: "active",
+      modalities: { input: ["text/plain", "image/jpeg", "audio/wav"] },
+      capabilities: { tools: { supported: true } },
+    },
+    {
+      id: "deepseek-v4.1-flash",
+      type: "language",
+      capabilities: {
+        vision: { supported: true },
+        tools: { supported: true },
+      },
+    },
+    {
+      id: "old-deprecated-model",
+      type: "chat",
+      status: "deprecated",
+      modalities: { input: ["image/png"] },
+      capabilities: { tools: { supported: true } },
+    },
+    {
+      id: "embedding-model",
+      type: "embedding",
+      modalities: { input: ["image/jpeg"] },
+      capabilities: { tools: { supported: true } },
+    },
+    {
+      id: "no-tools-model",
+      type: "chat",
+      modalities: { input: ["image/jpeg"] },
+      capabilities: { tools: { supported: false } },
+    },
+  ]);
+
+  assert.deepEqual(filtered, [
+    { id: "deepseek-v4.1-flash", audio: false },
+    { id: "mimo-v2.6-flash", audio: true },
+  ]);
+});
+
+test("CustomOpenAI and fetchCustomModels attach OpenCode headers for opencode.ai endpoints", async () => {
+  const modelReqs = [];
+  await fetchCustomModels(
+    "https://opencode.ai/inference/go/openai/v1",
+    "oc-key",
+    async (url, init) => {
+      modelReqs.push({ url, headers: init.headers });
+      return new Response(
+        JSON.stringify({ data: [{ id: "mimo-v2.6-flash" }] }),
+        {
+          status: 200,
+        },
+      );
+    },
+  );
+  assert.equal(modelReqs[0].headers["User-Agent"], "Ruyi/" + APP_VERSION);
+  assert.equal(modelReqs[0].headers.Authorization, "Bearer oc-key");
+
+  const chatReqs = [];
+  const client = new CustomOpenAI(
+    "oc-key",
+    {
+      model: "mimo-v2.6-flash",
+      customUrl: "https://opencode.ai/inference/go/openai/v1",
+      preferences: "",
+      language: "zh-Hans",
+      arm() {},
+      cancel() {},
+      status() {},
+      trace() {},
+      frame: async () => "data:image/jpeg;base64,ZmFrZQ==",
+      act: async () => "Executed",
+      done() {},
+      error() {},
+    },
+    async (url, init) => {
+      chatReqs.push({ url, headers: init.headers });
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "你好！" } }],
+        }),
+        { status: 200 },
+      );
+    },
+  );
+
+  await client.ask("你好");
+  await client.ask("再说一次你好");
+
+  assert.equal(chatReqs.length, 2);
+  assert.equal(chatReqs[0].headers["User-Agent"], "Ruyi/" + APP_VERSION);
+  assert.match(chatReqs[0].headers["x-opencode-session"], /^ses_[0-9a-f]{32}$/);
+  assert.equal(
+    chatReqs[0].headers["x-opencode-session"],
+    chatReqs[1].headers["x-opencode-session"],
+  );
 });
 
 test("preload.js IPC whitelists match main.js handlers and renderer calls", () => {

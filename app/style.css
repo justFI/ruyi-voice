@@ -693,9 +693,12 @@ nav [aria-pressed="true"] {
   box-shadow: 0 1px 4px #121b351a;
 }
 #modelList,
+#opencodePreset,
 #language,
 #pointerMode,
 #thinkingLevelPref,
+#ttsVoicePref,
+#ttsSpeedPref,
 #speed {
   font: inherit;
   background: var(--surface);
@@ -706,10 +709,34 @@ nav [aria-pressed="true"] {
   padding: 9px;
 }
 #pointerMode,
-#thinkingLevelPref {
+#thinkingLevelPref,
+#ttsVoicePref,
+#ttsSpeedPref {
   width: auto;
   padding: 6px 8px;
   font-weight: 500;
+}
+.ttsSpeedRow {
+  margin: 16px 0 6px;
+}
+.ttsSpeedRow label {
+  margin: 0;
+}
+.ttsSpeedControls {
+  gap: 8px;
+  width: auto;
+}
+#ttsTestBtn {
+  white-space: nowrap;
+  color: var(--blue);
+  background: var(--line);
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+#ttsVoicePref:disabled,
+#ttsSpeedPref:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 .languagePicker {
   display: flex;
@@ -788,6 +815,33 @@ nav [aria-pressed="true"] {
   font-size: 11.5px;
   color: var(--muted);
 }
+#opencodePanel {
+  margin-top: 8px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: light-dark(#155ee90d, #89b6ff16);
+  border: 1px solid light-dark(#155ee92e, #89b6ff38);
+}
+#opencodePanel label {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+#refreshOpencodeModels {
+  color: var(--blue);
+  padding: 2px 6px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+#opencodePreset {
+  margin-top: 6px;
+}
+#opencodePresetHint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
 #licenseText {
   margin: 8px 0 0;
   padding: 10px;
@@ -841,7 +895,8 @@ button:disabled {
 #autoListen,
 #classicBarToggle,
 #guideOnlyToggle,
-#debugModeToggle {
+#debugModeToggle,
+#ttsEnabledToggle {
   width: 17px;
   height: 17px;
   accent-color: #2369f2;

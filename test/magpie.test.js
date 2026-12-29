@@ -111,7 +111,7 @@ test("fetchMagpieModels filters image+tool models and gives clear error when Mag
   );
 });
 
-test("Magpie uses gateway for vision+tools and DeepSeek ASR/TTS from magpie providers.json", async () => {
+test("Magpie uses gateway for vision+tools, DeepSeek ASR from magpie providers.json, and local TTS", async () => {
   const { dir, file } = tempProvidersFile({
     providers: [{ id: "deepseek", key: "sk-magpie-ds-key" }],
   });
@@ -139,7 +139,7 @@ test("Magpie uses gateway for vision+tools and DeepSeek ASR/TTS from magpie prov
           actions.push(steps);
           return "Executed";
         },
-        play: (audio) => played.push(audio),
+        speak: async (text) => played.push(text),
         done: (msg) => answers.push(msg),
         error: (msg) => assert.fail("Unexpected error: " + msg),
       },
@@ -149,9 +149,6 @@ test("Magpie uses gateway for vision+tools and DeepSeek ASR/TTS from magpie prov
           return new Response(JSON.stringify({ text: "打开浏览器。" }), {
             status: 200,
           });
-        }
-        if (url === "https://api.deepseek.com/v1/tools/tts") {
-          return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
         }
         if (url === "http://127.0.0.1:3425/v1/chat/completions") {
           if (seen.filter((s) => s.url === url).length === 1) {
@@ -209,7 +206,11 @@ test("Magpie uses gateway for vision+tools and DeepSeek ASR/TTS from magpie prov
     assert.equal(seen[1].headers.Authorization, undefined);
 
     await client.synthesize("已打开。", new AbortController().signal);
-    assert.equal(played.length, 1);
+    assert.deepEqual(played, ["已打开。"]);
+    assert.equal(
+      seen.some((s) => s.url.includes("/v1/tools/tts")),
+      false,
+    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

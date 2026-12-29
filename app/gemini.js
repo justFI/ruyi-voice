@@ -837,6 +837,7 @@ class Gemini {
     }
   }
   barge() {
+    this.stopPlay?.();
     if (!this.turn) return;
     this.turn.controller.abort();
     this.turn = null;

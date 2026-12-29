@@ -165,9 +165,34 @@ let voice = false,
   opening,
   speaker,
   speakerUrl,
+  speakTurnId = 0,
+  speakSeq = 0,
+  abortedSpeakTurnId = null,
+  ttsSynthesizing = false,
+  ttsPlaying = false,
+  ttsQuietUntil = 0,
   version = 0;
+const speakQueue = [];
+function isTtsBlockingMic() {
+  return (
+    ttsSynthesizing ||
+    ttsPlaying ||
+    speakQueue.length > 0 ||
+    Date.now() < ttsQuietUntil
+  );
+}
 function stopSpeech() {
+  const wasActive = ttsSynthesizing || ttsPlaying || speakQueue.length > 0;
+  if (speakTurnId) abortedSpeakTurnId = speakTurnId;
+  speakTurnId = 0;
+  speakSeq++;
+  speakQueue.length = 0;
+  ttsSynthesizing = false;
+  ttsPlaying = false;
+  if (wasActive) ttsQuietUntil = Date.now() + 250;
   if (speaker) {
+    speaker.onended = null;
+    speaker.onerror = null;
     speaker.pause();
     speaker.src = "";
     speaker = null;
@@ -177,19 +202,74 @@ function stopSpeech() {
     speakerUrl = null;
   }
 }
-function playSpeech(bytes) {
-  stopSpeech();
+function drainSpeechQueue() {
+  if (speaker) return;
+  if (!speakQueue.length) {
+    if (ttsPlaying && !ttsSynthesizing) {
+      ttsPlaying = false;
+      ttsQuietUntil = Date.now() + 650;
+    }
+    return;
+  }
+  const bytes = speakQueue.shift();
+  if (!bytes) {
+    drainSpeechQueue();
+    return;
+  }
+  ttsPlaying = true;
+  const turn = speakTurnId;
+  const seq = speakSeq;
   const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
   const audio = new Audio(url);
   audio.volume = 0.72;
   speaker = audio;
   speakerUrl = url;
-  const cleanup = () => {
-    if (speaker === audio) stopSpeech();
+  let settled = false;
+  const advance = () => {
+    if (settled) return;
+    settled = true;
+    if (speaker === audio) {
+      speaker.onended = null;
+      speaker.onerror = null;
+      speaker = null;
+    }
+    if (speakerUrl === url) {
+      URL.revokeObjectURL(url);
+      speakerUrl = null;
+    } else {
+      URL.revokeObjectURL(url);
+    }
+    if (seq === speakSeq && turn === speakTurnId) {
+      drainSpeechQueue();
+    }
   };
-  audio.onended = cleanup;
-  audio.onerror = cleanup;
-  audio.play().catch(cleanup);
+  audio.onended = advance;
+  audio.onerror = advance;
+  audio.play().catch(advance);
+}
+function playSpeech(bytes) {
+  stopSpeech();
+  if (!bytes) return;
+  ttsPlaying = true;
+  speakQueue.push(bytes);
+  drainSpeechQueue();
+}
+function enqueueSpeech(payload) {
+  if (!payload || !payload.audio) return;
+  const { id, audio } = payload;
+  if (
+    typeof id === "number" &&
+    abortedSpeakTurnId != null &&
+    id <= abortedSpeakTurnId
+  )
+    return;
+  if (id !== speakTurnId) {
+    stopSpeech();
+    speakTurnId = id;
+  }
+  ttsPlaying = true;
+  speakQueue.push(audio);
+  if (!speaker) drainSpeechQueue();
 }
 const video = document.createElement("video");
 video.muted = true;
@@ -582,7 +662,7 @@ async function startVoice(automatic) {
   if (v !== version) return;
   const processor = new AudioWorkletNode(context, "pcm");
   processor.port.onmessage = (e) => {
-    if (voice) sky.send("audio", e.data);
+    if (voice && !isTtsBlockingMic()) sky.send("audio", e.data);
   };
   context
     .createMediaStreamSource(stream)
@@ -854,8 +934,23 @@ sky.on("ui", async (name, data) => {
       stopSpeech();
       if (recorder?.state === "recording") recorder.stop();
       break;
+    case "speakStart":
+      ttsSynthesizing = true;
+      break;
     case "speak":
       playSpeech(data);
+      break;
+    case "speakChunk":
+      enqueueSpeech(data);
+      break;
+    case "speakEnd":
+      ttsSynthesizing = false;
+      if (!speaker && !speakQueue.length) {
+        if (ttsPlaying) {
+          ttsPlaying = false;
+          ttsQuietUntil = Date.now() + 650;
+        }
+      }
       break;
     case "stopSpeak":
       stopSpeech();

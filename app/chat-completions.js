@@ -70,6 +70,10 @@ class ChatCompletions {
     this.draftQueue = Promise.resolve();
     this.draftProbe = null;
     this.lastSpeechEndAt = 0;
+    this.lastSpokenReply = "";
+    this.lastSpokenAt = 0;
+    this.lastAsrText = "";
+    this.lastAsrError = "";
     this.rate = this.constructor.rate;
     this.speech = new Speech(
       () => {
@@ -108,6 +112,12 @@ class ChatCompletions {
   selectModel(intent) {
     if (intent === "desktop_task") return this.taskModel || this.model;
     return this.chatModel || this.model;
+  }
+  requestHeaders() {
+    return {
+      ...(this.constructor.headers || {}),
+      ...(this.extraHeaders || {}),
+    };
   }
   audio(data) {
     this.speech.push(data);
@@ -209,13 +219,25 @@ class ChatCompletions {
     const signal = this.draftProbe.signal;
     this.draftPending++;
     this.activity?.(this.draftParts.length ? "识别补充片段…" : "正在识别语音…");
-    const asrTask = this.transcribe(audio, signal).catch(() => "");
+    let asrError = "";
+    const asrTask = this.transcribe(audio, signal).catch((err) => {
+      if (!signal.aborted) {
+        asrError = err?.message || String(err || "语音识别失败");
+      }
+      return "";
+    });
     this.draftQueue = this.draftQueue.then(async () => {
       let shouldSubmit = false;
       let cancelled = false;
       try {
         const heard = (await asrTask).trim();
         if (signal.aborted || this.running) return;
+        if (asrError) {
+          this.lastAsrError = asrError;
+        } else if (heard) {
+          this.lastAsrError = "";
+          this.lastAsrText = heard;
+        }
         const parsed = this.parseDraftSegment
           ? this.parseDraftSegment(heard, this.draftParts.length > 0)
           : { action: heard ? "append" : "ignore", text: heard };
@@ -244,6 +266,9 @@ class ChatCompletions {
         this.draft?.(this.joinDraft(this.draftParts));
         this.activity?.("停顿片刻自动执行 · 说「执行」立即提交");
         this.scheduleDraftFlush();
+      } else if (asrError) {
+        this.trace?.("⚠️ 语音识别失败：" + asrError);
+        this.activity?.("语音识别失败：" + asrError);
       } else if (this.draftPending === 0 && !this.speech.active) {
         this.draft?.("");
         this.activity?.("");
@@ -493,7 +518,7 @@ class ChatCompletions {
             headers: {
               ...(this.key ? { Authorization: "Bearer " + this.key } : {}),
               "Content-Type": "application/json",
-              ...this.constructor.headers,
+              ...this.requestHeaders(),
             },
             body: JSON.stringify({
               model: activeModel,
@@ -668,7 +693,7 @@ class ChatCompletions {
             headers: {
               ...(this.key ? { Authorization: "Bearer " + this.key } : {}),
               "Content-Type": "application/json",
-              ...this.constructor.headers,
+              ...this.requestHeaders(),
             },
             body: JSON.stringify({
               model: activeModel,
@@ -881,7 +906,23 @@ class ChatCompletions {
     this.running = false;
     this.currentGoal = "";
     this.speech.reset();
+    this.stopPlay?.();
     this.cancel();
+  }
+  isEchoOfReply(text) {
+    if (!this.lastSpokenReply || Date.now() - this.lastSpokenAt > 15000)
+      return false;
+    const norm = (s) =>
+      s.replace(/[\s，,。！？!?;；：:、"'“”‘’()（）]/g, "").toLowerCase();
+    const a = norm(text);
+    const b = norm(this.lastSpokenReply);
+    return a.length >= 2 && b.includes(a);
+  }
+  async synthesize(text, signal) {
+    if (!this.speak || !text?.trim()) return;
+    this.lastSpokenReply = text;
+    this.lastSpokenAt = Date.now();
+    return this.speak(text, signal);
   }
   close() {
     this.closed = true;
@@ -892,6 +933,7 @@ class ChatCompletions {
     this.running = false;
     this.currentGoal = "";
     this.speech.reset();
+    this.stopPlay?.();
   }
   async planDesktopTask({
     endpoint,
@@ -909,7 +951,7 @@ class ChatCompletions {
       headers: {
         ...(this.key ? { Authorization: "Bearer " + this.key } : {}),
         "Content-Type": "application/json",
-        ...this.constructor.headers,
+        ...this.requestHeaders(),
       },
       body: JSON.stringify({
         model,

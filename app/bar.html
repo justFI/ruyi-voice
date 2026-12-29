@@ -148,6 +148,7 @@
           <select id="quickProvider" aria-label="模型切换" title="模型切换">
             <option value="gemini">Gemini Live</option>
             <option value="deepseek">DeepSeek</option>
+            <option value="opencode">OpenCode Go</option>
             <option value="trial">试用版</option>
             <option value="chatgpt">Codex</option>
             <option value="openrouter">OpenRouter</option>
@@ -185,6 +186,9 @@
           <label for="provider">Provider</label>
           <select id="provider">
             <option value="trial">Ruyi Free Trial · DeepSeek (10 min)</option>
+            <option value="opencode">
+              OpenCode Go（$10/月 套餐预设 · 推荐）
+            </option>
             <option value="magpie">
               Magpie (Local Gateway + DeepSeek Voice)
             </option>
@@ -217,6 +221,17 @@
               spellcheck="false"
               placeholder="https://ruyi-trial.<your-subdomain>.workers.dev"
             />
+          </div>
+          <div id="opencodePanel" hidden>
+            <div class="row">
+              <label for="opencodePreset">套餐推荐方案</label>
+              <button type="button" id="refreshOpencodeModels">刷新模型</button>
+            </div>
+            <select
+              id="opencodePreset"
+              aria-label="OpenCode Go 预设方案"
+            ></select>
+            <p id="opencodePresetHint" role="status"></p>
           </div>
           <div id="magpiePanel" hidden>
             <div class="row">
@@ -359,6 +374,31 @@
               <option value="high">深度</option>
             </select>
           </label>
+          <label class="row"
+            >本地语音播报（Mili-TTS，不耗 Token）<input
+              type="checkbox"
+              id="ttsEnabledToggle"
+          /></label>
+          <label class="row" for="ttsVoicePref">
+            语音音色
+            <select id="ttsVoicePref">
+              <option value="suqing">苏晴（女声）</option>
+              <option value="linxi">林溪（女声）</option>
+              <option value="luchuan">陆川（男声）</option>
+            </select>
+          </label>
+          <div class="row ttsSpeedRow">
+            <label for="ttsSpeedPref">播报语速</label>
+            <div class="row ttsSpeedControls">
+              <select id="ttsSpeedPref">
+                <option value="0.85">0.85× 偏慢</option>
+                <option value="1">1.0× 标准</option>
+                <option value="1.15">1.15× 偏快</option>
+                <option value="1.3">1.3× 快速</option>
+              </select>
+              <button type="button" id="ttsTestBtn">试听</button>
+            </div>
+          </div>
           <label class="row" for="pointerMode">
             Pointer tolerance
             <select id="pointerMode" aria-describedby="pointerHint">

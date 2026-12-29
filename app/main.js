@@ -35,6 +35,14 @@ const LocalVision = require("./local-vision");
 const MiniCPM = require("./minicpm");
 const { Vercel, gatewayModels } = require("./vercel");
 const { DeepSeek, deepseekModels } = require("./deepseek");
+const {
+  OpenCodeGo,
+  OPENCODE_GO_PRESETS,
+  OPENCODE_GO_CONSOLE_URL,
+  DEFAULT_OPENCODE_PRESET,
+  DEFAULT_OPENCODE_GO_MODELS,
+  fetchOpenCodeGoModels,
+} = require("./opencode");
 const { TrialDeepSeek, trialStatus, ensureTrial } = require("./trial");
 const { ready, discover } = require("./local-services");
 const { Subscription, Server } = require("./codex");
@@ -88,6 +96,11 @@ const {
   matchScrollCollectRequest,
   runScrollCollect,
 } = require("./scroll-collect");
+const {
+  createLocalTTS,
+  normalizeTtsVoice,
+  normalizeTtsSpeed,
+} = require("./tts");
 let visibility;
 let controlServer = null;
 const taskWaiters = new Map();
@@ -355,6 +368,69 @@ ipcMain.handle("quickProvider", (_, nextProvider) => {
   ui("model", modelSettings(next)[nextProvider] || "");
   return nextProvider;
 });
+const localTts = createLocalTTS({
+  getOptions: () => ({
+    voice: normalizeTtsVoice(config.ttsVoice),
+    speed: normalizeTtsSpeed(config.ttsSpeed),
+  }),
+});
+function stopSpeechOutput() {
+  localTts.stop();
+  live?.speech?.reset?.();
+  ui("stopSpeak");
+}
+async function speakText(
+  text,
+  signal,
+  { force = false, voice: voiceOpt, speed: speedOpt } = {},
+) {
+  if (!force && config.ttsEnabled === false) return;
+  if (!text?.trim() || signal?.aborted) return;
+  if (!localTts.isAvailable()) return;
+  live?.speech?.reset?.();
+  ui("speakStart");
+  try {
+    await localTts.synthesize(text, {
+      signal,
+      voice: voiceOpt ?? config.ttsVoice,
+      speed: speedOpt ?? config.ttsSpeed,
+      onChunk: (wav, meta) => {
+        if (signal?.aborted) return;
+        ui("speakChunk", { id: meta.id, audio: wav });
+      },
+    });
+  } finally {
+    live?.speech?.reset?.();
+    ui("speakEnd");
+  }
+}
+ipcMain.handle("ttsPref", (_, pref = {}) => {
+  const next = { ...config };
+  if (typeof pref.ttsEnabled === "boolean") next.ttsEnabled = pref.ttsEnabled;
+  if (typeof pref.ttsVoice === "string")
+    next.ttsVoice = normalizeTtsVoice(pref.ttsVoice);
+  if (pref.ttsSpeed !== undefined && pref.ttsSpeed !== null)
+    next.ttsSpeed = normalizeTtsSpeed(pref.ttsSpeed);
+  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+  config = next;
+  if (next.ttsEnabled === false) stopSpeechOutput();
+  return {
+    ttsEnabled: config.ttsEnabled !== false,
+    ttsVoice: normalizeTtsVoice(config.ttsVoice),
+    ttsSpeed: normalizeTtsSpeed(config.ttsSpeed),
+  };
+});
+ipcMain.handle("ttsTest", async (_, opts = {}) => {
+  if (!localTts.isAvailable()) {
+    throw Error("本地语音模型文件未找到，请先运行离线资源同步脚本。");
+  }
+  await speakText("你好，我是如意，现在使用本地离线语音播报。", undefined, {
+    force: true,
+    voice: opts?.voice,
+    speed: opts?.speed,
+  });
+  return true;
+});
 ipcMain.on("confirmDecision", (_, approved) => {
   const settle = pendingConfirm;
   pendingConfirm = null;
@@ -370,9 +446,13 @@ function settings() {
     classicBar: !!config.classicBar,
     debugMode: config.debugMode !== false,
     thinkingLevel: config.thinkingLevel || "medium",
+    ttsEnabled: config.ttsEnabled !== false,
+    ttsVoice: normalizeTtsVoice(config.ttsVoice),
+    ttsSpeed: normalizeTtsSpeed(config.ttsSpeed),
     provider: provider(),
     fallbackProvider: availableKey(config) || "trial",
     trial: trialStatus(config),
+    opencodePreset: config.opencodePreset || DEFAULT_OPENCODE_PRESET,
     customUrl: config.customUrl || DEFAULT_CUSTOM_URL,
     magpieUrl: config.magpieUrl || DEFAULT_MAGPIE_URL,
     defaults,
@@ -409,6 +489,26 @@ ipcMain.handle("gatewayModels", async () => {
 ipcMain.handle("deepseekModels", () => ({
   models: deepseekModels,
 }));
+ipcMain.handle("opencodeModels", async () => {
+  try {
+    const models = await fetchOpenCodeGoModels();
+    return {
+      models,
+      presets: OPENCODE_GO_PRESETS,
+      defaultPreset: DEFAULT_OPENCODE_PRESET,
+      voiceReady: true,
+      error: "",
+    };
+  } catch (e) {
+    return {
+      models: DEFAULT_OPENCODE_GO_MODELS,
+      presets: OPENCODE_GO_PRESETS,
+      defaultPreset: DEFAULT_OPENCODE_PRESET,
+      voiceReady: true,
+      error: e.message,
+    };
+  }
+});
 let routerList;
 ipcMain.handle("routerModels", async () => {
   routerList = await catalog();
@@ -566,6 +666,7 @@ function cancel() {
   glowState = "idle";
   cursorActive = false;
   hasActiveMarks = false;
+  localTts.stop();
   ui("cancel");
   if (overlay && !overlay.isDestroyed()) {
     overlay.webContents.send("glow", "idle");
@@ -617,6 +718,14 @@ function finish(message) {
     ui("reply", message);
     if (!config.classicBar) {
       showBubble({ text: message, tone: "info" });
+    }
+    if (
+      voice &&
+      live &&
+      typeof live.synthesize !== "function" &&
+      !/停止|Paused|Cancelled/i.test(message)
+    ) {
+      speakText(message).catch(() => {});
     }
   } else status(message);
   setGlow(voice ? "listening" : "idle");
@@ -1421,6 +1530,8 @@ function connect() {
     throw Error("Add your Vercel AI Gateway API key in Settings.");
   if (mode === "deepseek" && !key)
     throw Error("Add your DeepSeek API key in Settings.");
+  if (mode === "opencode" && !key)
+    throw Error("Add your OpenCode Go API key in Settings.");
   if (mode === "openrouter" && !key)
     throw Error("Add your OpenRouter API key in Settings.");
   if (mode === "api" && !key)
@@ -1439,6 +1550,7 @@ function connect() {
     openrouter: OpenRouter,
     vercel: Vercel,
     deepseek: DeepSeek,
+    opencode: OpenCodeGo,
     custom: CustomOpenAI,
     magpie: Magpie,
   }[mode];
@@ -1499,8 +1611,9 @@ function connect() {
     draft,
     recordCommand: (source, text) => startHistory(source, text),
     done: finish,
+    speak: (text, signal) => speakText(text, signal),
     play: (audio) => ui("speak", audio),
-    stopPlay: () => ui("stopSpeak"),
+    stopPlay: stopSpeechOutput,
     preview: () => visibility?.restore(),
     error: (message) => {
       stop(message);
@@ -1600,6 +1713,7 @@ ipcMain.handle("getKey", (_, id) => {
     return shell.openExternal("https://platform.openai.com/api-keys");
   if (id === "deepseek")
     return shell.openExternal("https://platform.deepseek.com/api_keys");
+  if (id === "opencode") return shell.openExternal(OPENCODE_GO_CONSOLE_URL);
 });
 ipcMain.handle("save", (_, prefs) => {
   const prev = config;
@@ -1659,8 +1773,23 @@ ipcMain.on("hide", () => {
   stop();
   bar.hide();
 });
+let silentMicNotified = false;
 ipcMain.on("audio", (_, bytes) => {
-  if (voice) live?.audio(bytes);
+  if (!voice || !live) return;
+  live.audio(bytes);
+  const stats = live.speech?.stats;
+  if (
+    !silentMicNotified &&
+    stats &&
+    stats.packets >= 150 &&
+    stats.maxRms === 0
+  ) {
+    silentMicNotified = true;
+    const warn =
+      "未检测到麦克风声音，请检查「系统设置 → 隐私与安全性 → 麦克风」中是否重新勾选 Ruyi，或检查当前输入设备。";
+    trace("⚠️ " + warn);
+    activity(warn);
+  }
 });
 ipcMain.handle("voice", async (_, automatic = false) => {
   const requested = epoch;
@@ -1697,17 +1826,19 @@ ipcMain.handle("voice", async (_, automatic = false) => {
           ? "Starting Ruyi 10-min Trial…"
           : provider() === "deepseek"
             ? "Connecting to DeepSeek…"
-            : liveModels[provider()]
-              ? "Connecting to Gemini Live…"
-              : provider() === "openrouter"
-                ? "Preparing OpenRouter…"
-                : provider() === "custom"
-                  ? "Preparing Custom OpenAI…"
-                  : provider() === "magpie"
-                    ? "Preparing Magpie…"
-                    : provider() === "minicpm"
-                      ? "Loading MiniCPM Live…"
-                      : "Checking local Whisper…",
+            : provider() === "opencode"
+              ? "Connecting to OpenCode Go…"
+              : liveModels[provider()]
+                ? "Connecting to Gemini Live…"
+                : provider() === "openrouter"
+                  ? "Preparing OpenRouter…"
+                  : provider() === "custom"
+                    ? "Preparing Custom OpenAI…"
+                    : provider() === "magpie"
+                      ? "Preparing Magpie…"
+                      : provider() === "minicpm"
+                        ? "Loading MiniCPM Live…"
+                        : "Checking local Whisper…",
     );
     await client.voiceReady();
   }
@@ -1715,6 +1846,10 @@ ipcMain.handle("voice", async (_, automatic = false) => {
   await release();
   if (requested !== epoch) return;
   voice = true;
+  silentMicNotified = false;
+  if (config.ttsEnabled !== false && localTts.isAvailable()) {
+    localTts.warmup(normalizeTtsVoice(config.ttsVoice)).catch(() => {});
+  }
   ui("busy", false);
   tray.setToolTip(listeningTip());
   watchEscape();
@@ -2049,6 +2184,15 @@ else
         provider: provider(),
         model: modelSettings(config)[provider()] || null,
         language: languageCode(config.language),
+        voiceStats: {
+          micPermission: mac
+            ? systemPreferences.getMediaAccessStatus("microphone")
+            : "unknown",
+          speech: live?.speech?.stats || null,
+          lastAsrText: live?.lastAsrText || "",
+          lastAsrError: live?.lastAsrError || "",
+          ttsAvailable: localTts.isAvailable(),
+        },
         activeTask: activeHistory
           ? {
               id: activeHistory.id,
@@ -2106,6 +2250,7 @@ else
       clearTimeout(clearMarks);
       live?.close();
       auth?.close();
+      localTts.close().catch(() => {});
       app.quit();
     });
   });
@@ -2114,5 +2259,6 @@ app.on("will-quit", () => {
   controlServer?.close();
   live?.close();
   auth?.close();
+  localTts.close().catch(() => {});
   globalShortcut.unregisterAll();
 });

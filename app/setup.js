@@ -7,6 +7,7 @@ const names = {
   routerlive: "OpenRouter",
   openrouter: "OpenRouter",
   deepseek: "DeepSeek",
+  opencode: "OpenCode Go",
   vercel: "Vercel AI Gateway",
   custom: "Custom OpenAI",
   ollama: "Ollama",
@@ -28,9 +29,11 @@ const descriptions = {
   openrouter:
     "OpenRouter bills your API account. Your prompts, screen images and voice clips may go to third-party model providers.",
   deepseek:
-    "Uses your official DeepSeek API key. DeepSeek Flash sees your screen, and DeepSeek ASR & TTS handle voice commands and spoken replies.",
+    "Uses your official DeepSeek API key. DeepSeek Flash sees your screen, DeepSeek ASR handles voice commands, and local Mili-TTS speaks replies offline (zero token cost).",
+  opencode:
+    "使用 OpenCode Go 订阅套餐（$10/月起）。填入 API Key 即自动按最优预设配置：桌面操控用 DeepSeek V4.1 Flash（$100/月额），聊天用 MiMo-V2.6-Flash（$60/月额），语音播报走本地 Mili-TTS 不耗 Token。",
   magpie:
-    "Connects directly to your local Magpie gateway (http://127.0.0.1:3425/v1) with no API key needed for vision/tool models. Voice uses DeepSeek ASR & TTS (auto-detects your DeepSeek key from Ruyi or Magpie).",
+    "Connects directly to your local Magpie gateway (http://127.0.0.1:3425/v1) with no API key needed for vision/tool models. Voice uses DeepSeek ASR (auto-detects your DeepSeek key from Ruyi or Magpie) and local Mili-TTS for offline spoken replies (zero token cost).",
   custom:
     "Connect any OpenAI-compatible gateway (e.g. Magpie at http://127.0.0.1:3425/v1). API key is optional. Voice uses local Whisper.",
   ollama:
@@ -43,6 +46,7 @@ const descriptions = {
 const localProviders = ["studio", "minicpm", "ollama"];
 let localSpeech = false;
 let magpieVoiceReady = false;
+let opencodePresets = [];
 let prefs,
   page,
   generation = 0,
@@ -65,6 +69,7 @@ const canSpeak = () =>
   (choices.some((m) => m.id === modelId() && m.audio) ||
     selected() === "api" ||
     selected() === "deepseek" ||
+    selected() === "opencode" ||
     selected() === "trial" ||
     (selected() === "magpie" && magpieVoiceReady) ||
     (["ollama", "vercel", "custom"].includes(selected()) && localSpeech));
@@ -211,7 +216,10 @@ function populate(list, custom = false) {
   menu.replaceChildren(
     ...list.map(
       (m) =>
-        new Option(m.id + (m.audio && !usesWhisper() ? " · Voice" : ""), m.id),
+        new Option(
+          m.label || m.id + (m.audio && !usesWhisper() ? " · Voice" : ""),
+          m.id,
+        ),
     ),
   );
   if (custom) menu.add(new Option("Custom model…", "custom"));
@@ -223,12 +231,55 @@ function populate(list, custom = false) {
   $("model").hidden = menu.value !== "custom";
   capabilities();
 }
+function applyOpencodePreset(presetId, { updateModelList = true } = {}) {
+  const preset = opencodePresets.find((p) => p.id === presetId);
+  if (!preset || presetId === "custom") {
+    $("opencodePresetHint").textContent =
+      "自定义单模型模式：桌面与聊天均使用当前所选模型";
+    return;
+  }
+  const task = preset.taskModel || preset.model;
+  const chat = preset.chatModel || preset.model;
+  const breakdown = `桌面操作：${task} · 聊天：${chat} · 语音：本地离线播报`;
+  $("opencodePresetHint").textContent = preset.summary
+    ? `${preset.summary}（${breakdown}）`
+    : breakdown;
+  if (updateModelList && preset.model) {
+    const menu = $("modelList");
+    if (!Array.from(menu.options).some((opt) => opt.value === preset.model)) {
+      const customOption = Array.from(menu.options).find(
+        (opt) => opt.value === "custom",
+      );
+      menu.add(new Option(preset.model, preset.model), customOption || null);
+    }
+    menu.value = preset.model;
+    $("model").hidden = true;
+    capabilities();
+  }
+}
+function syncOpencodeCustomPreset() {
+  if (selected() !== "opencode") return;
+  const currentPresetId = $("opencodePreset").value;
+  const currentPreset = opencodePresets.find((p) => p.id === currentPresetId);
+  if (
+    currentPresetId !== "custom" &&
+    (!currentPreset || modelId() !== currentPreset.model)
+  ) {
+    $("opencodePreset").value = "custom";
+    $("opencodePresetHint").textContent =
+      "自定义单模型模式：桌面与聊天均使用当前所选模型";
+  }
+}
 $("modelList").onchange = () => {
   $("model").hidden = $("modelList").value !== "custom";
   if (!$("model").hidden) $("model").focus();
+  syncOpencodeCustomPreset();
   capabilities();
 };
-$("model").oninput = capabilities;
+$("model").oninput = () => {
+  syncOpencodeCustomPreset();
+  capabilities();
+};
 $("language").onchange = refreshVoice;
 async function loadProvider(login = false, detect = false, refresh = false) {
   const ticket = ++generation;
@@ -240,12 +291,15 @@ async function loadProvider(login = false, detect = false, refresh = false) {
   $("getKey").hidden = !cred || !!cred.env || id === "custom";
   if (!refresh) {
     remove = false;
-    $("key").value = "";
+    if (!(id === "opencode" && $("key").value.trim().startsWith("oc_sk_"))) {
+      $("key").value = "";
+    }
   }
   warning();
   $("api").hidden = !cred;
   $("plan").hidden = id !== "chatgpt";
   $("trialPanel").hidden = id !== "trial";
+  $("opencodePanel").hidden = id !== "opencode";
   $("magpiePanel").hidden = id !== "magpie";
   $("customPanel").hidden = id !== "custom";
   $("localPanel").hidden = !localProviders.includes(id) && id !== "vercel";
@@ -269,9 +323,11 @@ async function loadProvider(login = false, detect = false, refresh = false) {
             ? "Paste your Google AI Studio key"
             : id === "openrouter" || id === "routerlive"
               ? "sk-or-…"
-              : id === "custom"
-                ? "Optional (leave blank for local gateway)"
-                : "sk-…";
+              : id === "opencode"
+                ? "oc_sk_…（填入后自动套用推荐预设）"
+                : id === "custom"
+                  ? "Optional (leave blank for local gateway)"
+                  : "sk-…";
     $("remove").hidden = !cred.saved || !!cred.env;
   }
   if (prefs.liveModels[id]) {
@@ -309,6 +365,41 @@ async function loadProvider(login = false, detect = false, refresh = false) {
         : [{ id: prefs.models.deepseek, audio: true }],
       true,
     );
+    return;
+  }
+  if (id === "opencode") {
+    $("opencodePresetHint").textContent = "正在加载 OpenCode Go 套餐模型…";
+    populate([]);
+    $("modelList").replaceChildren(new Option("正在加载模型…", ""));
+    const result = await sky.invoke("opencodeModels");
+    if (ticket !== generation) return;
+    opencodePresets = Array.isArray(result?.presets) ? result.presets : [];
+    const presetMenu = $("opencodePreset");
+    presetMenu.replaceChildren(
+      ...opencodePresets.map((p) => new Option(p.name, p.id)),
+      new Option("自定义选择单个模型…", "custom"),
+    );
+    const activePreset =
+      prefs.opencodePreset || result?.defaultPreset || "balanced";
+    const validPreset =
+      activePreset === "custom" ||
+      opencodePresets.some((p) => p.id === activePreset)
+        ? activePreset
+        : opencodePresets[0]?.id || "custom";
+    presetMenu.value = validPreset;
+    const models = result?.models?.length
+      ? result.models
+      : [
+          {
+            id:
+              prefs.models.opencode ||
+              prefs.defaults?.opencode ||
+              "deepseek-v4.1-flash",
+            audio: true,
+          },
+        ];
+    populate(models, true);
+    applyOpencodePreset(validPreset);
     return;
   }
   if (id === "magpie") {
@@ -461,6 +552,36 @@ async function loadProvider(login = false, detect = false, refresh = false) {
 $("rescan").onclick = () => loadProvider(false, false, true);
 $("loadCustomModels").onclick = () => loadProvider(false, false, true);
 $("loadMagpieModels").onclick = () => loadProvider(false, false, true);
+$("refreshOpencodeModels").onclick = () => loadProvider(false, false, true);
+$("opencodePreset").onchange = () =>
+  applyOpencodePreset($("opencodePreset").value);
+$("key").oninput = async () => {
+  const pastedKey = $("key").value.trim();
+  if (!pastedKey.startsWith("oc_sk_")) return;
+  const readyHint =
+    "已识别 OpenCode Go Key，已自动套用「均衡主力」推荐预设，直接点击保存即可使用。";
+  if (selected() !== "opencode") {
+    $("provider").value = "opencode";
+    await loadProvider();
+    if (selected() !== "opencode") return;
+    $("key").value = pastedKey;
+    const presetId = opencodePresets.some((p) => p.id === "balanced")
+      ? "balanced"
+      : opencodePresets[0]?.id || "custom";
+    $("opencodePreset").value = presetId;
+    applyOpencodePreset(presetId);
+    $("opencodePresetHint").textContent = readyHint;
+  } else if (!prefs?.credentials?.opencode?.saved) {
+    if (!$("opencodePreset").value) {
+      const presetId = opencodePresets.some((p) => p.id === "balanced")
+        ? "balanced"
+        : opencodePresets[0]?.id || "custom";
+      $("opencodePreset").value = presetId;
+      applyOpencodePreset(presetId);
+    }
+    $("opencodePresetHint").textContent = readyHint;
+  }
+};
 $("localGuide").onclick = () =>
   sky.invoke("localGuide").catch((e) => warning(message(e)));
 $("login").onclick = () => loadProvider(true);
@@ -621,6 +742,10 @@ async function openSettings(saved, reconnect = false) {
   $("settings").hidden = false;
   $("shortcut").textContent = prefs.shortcut;
   $("pointerMode").value = prefs.pointerMode;
+  $("ttsEnabledToggle").checked = prefs.ttsEnabled !== false;
+  $("ttsVoicePref").value = prefs.ttsVoice || "suqing";
+  $("ttsSpeedPref").value = String(prefs.ttsSpeed || 1);
+  syncTtsControls();
   $("appVersion").textContent = "Ruyi " + prefs.version;
   $("updateRow").hidden = !prefs.packaged;
   $("automaticUpdates").checked = prefs.automaticUpdates;
@@ -686,6 +811,18 @@ async function save(listen) {
   }
   try {
     $("save").disabled = true;
+    const opencodePayload =
+      id === "opencode"
+        ? (() => {
+            const presetId = $("opencodePreset").value || "balanced";
+            const preset = opencodePresets.find((p) => p.id === presetId);
+            return {
+              opencodePreset: presetId,
+              chatModel: preset ? preset.chatModel : "",
+              taskModel: preset ? preset.taskModel : "",
+            };
+          })()
+        : {};
     prefs = await sky.invoke("save", {
       provider: id,
       model: modelId(),
@@ -701,6 +838,10 @@ async function save(listen) {
       magpieUrl: $("magpieUrl").value.trim(),
       slow: $("slow").checked,
       autoListen: canSpeak() && $("autoListen").checked && (!first || start),
+      ttsEnabled: $("ttsEnabledToggle").checked,
+      ttsVoice: $("ttsVoicePref").value,
+      ttsSpeed: Number($("ttsSpeedPref").value),
+      ...opencodePayload,
     });
     applyLanguage(prefs);
     closeSettings();
@@ -753,6 +894,56 @@ $("pointerMode").onchange = async () => {
     warning(message(e));
   } finally {
     select.disabled = false;
+  }
+};
+function syncTtsControls(busy = false) {
+  const enabled = $("ttsEnabledToggle").checked;
+  $("ttsEnabledToggle").disabled = busy;
+  $("ttsVoicePref").disabled = busy || !enabled;
+  $("ttsSpeedPref").disabled = busy || !enabled;
+  $("ttsTestBtn").disabled = busy || !enabled;
+}
+async function applyTtsPref() {
+  const ttsEnabled = $("ttsEnabledToggle").checked;
+  const ttsVoice = $("ttsVoicePref").value;
+  const ttsSpeed = Number($("ttsSpeedPref").value);
+  syncTtsControls(true);
+  try {
+    await sky.invoke("ttsPref", { ttsEnabled, ttsVoice, ttsSpeed });
+    if (prefs) {
+      prefs.ttsEnabled = ttsEnabled;
+      prefs.ttsVoice = ttsVoice;
+      prefs.ttsSpeed = ttsSpeed;
+    }
+  } catch (e) {
+    if (prefs) {
+      $("ttsEnabledToggle").checked = prefs.ttsEnabled !== false;
+      $("ttsVoicePref").value = prefs.ttsVoice || "suqing";
+      $("ttsSpeedPref").value = String(prefs.ttsSpeed || 1);
+    }
+    warning(message(e));
+  } finally {
+    syncTtsControls(false);
+  }
+}
+$("ttsEnabledToggle").onchange = applyTtsPref;
+$("ttsVoicePref").onchange = applyTtsPref;
+$("ttsSpeedPref").onchange = applyTtsPref;
+$("ttsTestBtn").onclick = async () => {
+  const btn = $("ttsTestBtn");
+  btn.disabled = true;
+  btn.textContent = "生成中…";
+  warning();
+  try {
+    await sky.invoke("ttsTest", {
+      voice: $("ttsVoicePref").value,
+      speed: Number($("ttsSpeedPref").value),
+    });
+  } catch (e) {
+    warning(message(e));
+  } finally {
+    btn.textContent = "试听";
+    syncTtsControls(false);
   }
 };
 $("automaticUpdates").onchange = async () => {

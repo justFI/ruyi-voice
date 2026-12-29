@@ -1,0 +1,75 @@
+{
+  "source": "https://github.com/kevinzhow/mili-tts",
+  "license": "Apache-2.0",
+  "baseUrl": "https://kevinzhow.github.io/mili-tts/",
+  "sampleRate": 24000,
+  "hop": 256,
+  "runtime": {
+    "simd": {
+      "wasm": {
+        "file": "simd.wasm",
+        "source": "bin/simd-a54f30ebb6.wasm",
+        "size": 3413575,
+        "sha256": "a54f30ebb635c4aa0968ab2d198093608f61a467e6a31ac51ce67e3a30f627b2"
+      },
+      "glue": {
+        "file": "simd.mjs",
+        "source": "bin/simd-cd0c0c9bce.js",
+        "size": 23505,
+        "sha256": "cd0c0c9bce400703b791926ff47cc1a012d59f7f794d54a66a713792c4329b08"
+      }
+    },
+    "relaxed": {
+      "wasm": {
+        "file": "relaxed.wasm",
+        "source": "bin/relaxed-6d92fa7ac1.wasm",
+        "size": 3416704,
+        "sha256": "6d92fa7ac1800b3bfb946a6579dbf8684f485dd93ad284c18749be3bf7686a37"
+      },
+      "glue": {
+        "file": "relaxed.mjs",
+        "source": "bin/relaxed-cd0c0c9bce.js",
+        "size": 23505,
+        "sha256": "cd0c0c9bce400703b791926ff47cc1a012d59f7f794d54a66a713792c4329b08"
+      }
+    }
+  },
+  "yomi": {
+    "file": "yomi.gguf",
+    "source": "bin/yomi-7dc78a5d8e.gguf",
+    "size": 1969088,
+    "sha256": "7dc78a5d8e5f6b6b7859f724ca53c3cd6666f760fd0d9bf8d4330fc971e34476"
+  },
+  "voices": [
+    {
+      "id": "suqing",
+      "label": "苏晴（女声）",
+      "gender": "female",
+      "who": 0,
+      "file": "suqing.gguf",
+      "source": "bin/suqing-4bb9cca9b5.gguf",
+      "size": 5054720,
+      "sha256": "4bb9cca9b5d9ebbce627920893adddd4f0a4cd34e7c550fa536871c3f342db2b"
+    },
+    {
+      "id": "luchuan",
+      "label": "陆川（男声）",
+      "gender": "male",
+      "who": 0,
+      "file": "luchuan.gguf",
+      "source": "bin/luchuan-52a472d3fd.gguf",
+      "size": 5054720,
+      "sha256": "52a472d3fd8bb9e5ace8933175054f165fe993551ee9b67573cf2f334b129ddc"
+    },
+    {
+      "id": "linxi",
+      "label": "林溪（女声）",
+      "gender": "female",
+      "who": 0,
+      "file": "linxi.gguf",
+      "source": "bin/linxi-da0a7b9c4b.gguf",
+      "size": 5054688,
+      "sha256": "da0a7b9c4b30d4b363b5b02187fe316e71d80d660d1d8cbb46a58a53bbb7bc97"
+    }
+  ]
+}

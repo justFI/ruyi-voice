@@ -15,10 +15,14 @@ function wave(data, rate = 24000) {
   h.writeUInt32LE(data.length, 40);
   return "data:audio/wav;base64," + Buffer.concat([h, data]).toString("base64");
 }
-function isLoud(data) {
+function rms(data) {
+  if (!data.length) return 0;
   let power = 0;
   for (let i = 0; i < data.length; i += 2) power += data.readInt16LE(i) ** 2;
-  return power > (data.length / 2) * 380 ** 2;
+  return Math.sqrt(power / (data.length / 2));
+}
+function isLoud(data) {
+  return rms(data) > 380;
 }
 class Speech {
   constructor(start, submit, prepare, rate = 24000) {
@@ -27,6 +31,13 @@ class Speech {
     this.prepare = prepare;
     this.start = start;
     this.submit = submit;
+    this.stats = {
+      packets: 0,
+      loudPackets: 0,
+      maxRms: 0,
+      lastRms: 0,
+      segments: 0,
+    };
     this.reset();
   }
   reset() {
@@ -37,8 +48,17 @@ class Speech {
   }
   push(bytes) {
     const data = Buffer.from(bytes);
-    if (data.length !== this.rate / 25) return;
-    const loud = isLoud(data);
+    if (!data.length || data.length % 2 !== 0) return;
+    if (data.length !== this.rate / 25) {
+      if (data.length < 160 || data.length > 9600) return;
+      this.rate = data.length * 25;
+    }
+    const level = rms(data);
+    this.stats.packets++;
+    this.stats.lastRms = Math.round(level);
+    if (level > this.stats.maxRms) this.stats.maxRms = Math.round(level);
+    const loud = level > 380;
+    if (loud) this.stats.loudPackets++;
     this.parts.push(data);
     if (!this.active) {
       if (this.parts.length > 14) this.parts.shift();
@@ -56,10 +76,11 @@ class Speech {
       if (this.quiet === this.pauseBlocks - 7) this.prepare?.();
       if (this.quiet >= this.pauseBlocks || this.parts.length >= 1500) {
         const audio = wave(Buffer.concat(this.parts), this.rate);
+        this.stats.segments++;
         this.reset();
         this.submit(audio);
       }
     }
   }
 }
-module.exports = { Speech, wave, isLoud };
+module.exports = { Speech, wave, isLoud, rms };

@@ -46,11 +46,17 @@ test("busy + non-connection preference/personality/language/slow changes do not 
       language: "en",
       slow: true,
       autoListen: true,
+      ttsEnabled: false,
+      ttsVoice: "luchuan",
+      ttsSpeed: 1.15,
     },
     storage,
     {},
   );
 
+  assert.equal(updated.ttsEnabled, false);
+  assert.equal(updated.ttsVoice, "luchuan");
+  assert.equal(updated.ttsSpeed, 1.15);
   assert.equal(connectionRelevantChange(base, updated, {}), false);
   assert.equal(shouldStopOnSave(base, updated, { busy: true, env: {} }), false);
 
@@ -195,6 +201,39 @@ test("busy + connection-relevant changes (provider, model, key, url, split model
     {},
   );
   assert.equal(connectionRelevantChange(codexBase, codexFast, {}), true);
+
+  // OpenCode Go auto-applies optimal balanced preset when given only an API key
+  const opencodeAuto = saveConfig(
+    {},
+    {
+      provider: "opencode",
+      key: "oc_sk_test_123",
+      preferences: "",
+    },
+    storage,
+    {},
+  );
+  assert.equal(opencodeAuto.opencodePreset, "balanced");
+  assert.equal(opencodeAuto.models.opencode, "deepseek-v4.1-flash");
+  assert.equal(opencodeAuto.taskModels.opencode, "deepseek-v4.1-flash");
+  assert.equal(opencodeAuto.chatModels.opencode, "mimo-v2.6-flash");
+
+  // Reject oc_sk_ keys on unrelated providers
+  assert.throws(
+    () =>
+      saveConfig(
+        {},
+        {
+          provider: "deepseek",
+          model: "deepseek-flash",
+          key: "oc_sk_wrong_provider",
+          preferences: "",
+        },
+        storage,
+        {},
+      ),
+    /OpenCode Go/,
+  );
 });
 
 test("idle save keeps original stop behavior even for non-connection changes", () => {
